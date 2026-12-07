@@ -62,7 +62,9 @@ jobs:
           unzip -q pluginval.zip
           PV=pluginval.app/Contents/MacOS/pluginval
           $PV --strictness-level 5 --skip-gui-tests --validate-in-process --timeout-ms 300000 "$ARTEFACTS/VST3/SuperModeler.vst3"
-          $PV --strictness-level 5 --skip-gui-tests --validate-in-process --timeout-ms 300000 ~/Library/Audio/Plug-Ins/Components/SuperModeler.component
+          # AUs are looked up through the system component registry, which an in-process scan
+          # in a freshly started pluginval does not see; validate the AU in a child process.
+          $PV --strictness-level 5 --skip-gui-tests --timeout-ms 300000 "$HOME/Library/Audio/Plug-Ins/Components/SuperModeler.component"
 
       - name: Upload build
         uses: actions/upload-artifact@v4
