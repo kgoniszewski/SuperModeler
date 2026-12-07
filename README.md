@@ -1,0 +1,46 @@
+# SuperModeler
+
+A free, open-source guitar amp modeler for macOS: a standalone app and an Audio Unit (AUv3/AUv2),
+VST3 and (later) CLAP plug-in, with a block-based signal chain (amp, cab, dynamics, drive, modulation,
+delay, reverb, EQ).
+
+Amps are modelled as circuits (wave digital filters and grey-box models of tube stages, tone stacks,
+power amps and power supplies) and cabs with impulse responses. **No neural networks or captures.**
+
+> Status: milestone **M0** — project skeleton. The plug-in is a clean passthrough with input and
+> output gain.
+
+## Requirements
+
+- Mac with Apple Silicon, macOS 15 or later (developed for macOS 27)
+- Xcode (the Xcode generator is required to build the AUv3 extension)
+- CMake 3.25+
+
+## Build
+
+```sh
+cmake -S . -B build -G Xcode
+cmake --build build --config Release
+ctest --test-dir build -C Release
+```
+
+Artefacts land in `build/plugin/SuperModeler_artefacts/Release/` (`AU`, `AUv3`, `VST3`, `Standalone`).
+
+The DSP core and its tests also build on Linux without JUCE:
+
+```sh
+cmake -S . -B build -DSM_BUILD_PLUGIN=OFF && cmake --build build && ctest --test-dir build
+```
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `core/` | DSP core in plain C++20, no JUCE dependency. Everything audible lives here. |
+| `plugin/` | Thin JUCE shell: formats, parameters, state, UI. |
+| `tests/` | Catch2 unit tests for the core. |
+| `docs/` | Design notes. |
+
+## Licence
+
+GPL-3.0-only. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

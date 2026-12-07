@@ -1,0 +1,9 @@
+build/
+build-*/
+cmake-build-*/
+.DS_Store
+*.xcuserstate
+xcuserdata/
+.vscode/
+.idea/
+compile_commands.json
