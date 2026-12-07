@@ -1,0 +1,18 @@
+add_library(sm_core STATIC
+    src/Engine.cpp)
+
+target_include_directories(sm_core PUBLIC include)
+target_compile_features(sm_core PUBLIC cxx_std_20)
+
+# Linked into shared plug-in binaries (VST3, AUv3 extension).
+set_target_properties(sm_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+if(MSVC)
+    target_compile_options(sm_core PRIVATE /W4)
+else()
+    target_compile_options(sm_core PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wfloat-equal)
+endif()
+
+if(APPLE)
+    target_link_libraries(sm_core PUBLIC "-framework Accelerate")
+endif()
