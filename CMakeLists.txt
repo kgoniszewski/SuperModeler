@@ -20,11 +20,16 @@ endif()
 
 option(SM_BUILD_PLUGIN "Build the JUCE plug-in and standalone app" ON)
 option(SM_BUILD_TESTS "Build the DSP core unit tests" ON)
+option(SM_BUILD_TOOLS "Build developer verification tools" ON)
 
 include(FetchContent)
 
 # DSP core: plain C++20, no JUCE dependency.
 add_subdirectory(core)
+
+if(SM_BUILD_TOOLS)
+    add_subdirectory(tools)
+endif()
 
 if(SM_BUILD_TESTS)
     enable_testing()

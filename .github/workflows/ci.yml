@@ -21,6 +21,10 @@ jobs:
         run: cmake --build build --parallel
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: Install ngspice
+        run: sudo apt-get update -q && sudo apt-get install -y -q ngspice python3-numpy
+      - name: Compare triode stage with ngspice
+        run: python3 tools/spice/compare_triode_stage.py build/tools/sm_stage_probe
 
   macos:
     name: Plug-ins and app (macOS, Apple Silicon)
