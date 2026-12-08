@@ -1,78 +1,633 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "PluginEditor.h"
 
-SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p)
-    : AudioProcessorEditor(p), processor(p), parameterEditor(p)
+namespace
 {
-    addAndMakeVisible(parameterEditor);
+const juce::Colour background{0xff1b1d21}, panelColour{0xff24272d}, textColour{0xffe6e6e6},
+    dimText{0xff8a8f98}, accent{0xffe0a040};
 
-    cabLabel.setJustificationType(juce::Justification::centredLeft);
-    addAndMakeVisible(cabLabel);
+juce::Colour categoryColour(sm::BlockCategory c)
+{
+    switch (c)
+    {
+    case sm::BlockCategory::Amp: return juce::Colour(0xffc0543c);
+    case sm::BlockCategory::Cab: return juce::Colour(0xff9a6b3c);
+    case sm::BlockCategory::Dynamics: return juce::Colour(0xff4c8c5a);
+    case sm::BlockCategory::Drive: return juce::Colour(0xffc79a2e);
+    case sm::BlockCategory::Eq: return juce::Colour(0xff5a7fb0);
+    case sm::BlockCategory::Modulation: return juce::Colour(0xff8a5ab0);
+    case sm::BlockCategory::Delay: return juce::Colour(0xff3c8fa0);
+    case sm::BlockCategory::Reverb: return juce::Colour(0xff3c6fa0);
+    case sm::BlockCategory::Utility: break;
+    }
+    return juce::Colour(0xff6a707a);
+}
 
-    loadButton.onClick = [this] { chooseImpulseFile(); };
-    addAndMakeVisible(loadButton);
+sm::BlockInfo infoFor(const std::string& typeId)
+{
+    const auto block = sm::blocks::createBlock(typeId);
+    return block ? block->getInfo() : sm::BlockInfo{};
+}
+} // namespace
 
-    builtInButton.onClick = [this] { processor.useBuiltInImpulse(cabSlot()); };
-    addAndMakeVisible(builtInButton);
+// ---- Chain view ------------------------------------------------------------------------------
 
-    timerCallback();
-    startTimerHz(4);
-    setResizable(true, false);
-    setSize(std::max(parameterEditor.getWidth(), 480), parameterEditor.getHeight() + barHeight);
+class SuperModelerEditor::ChainView final : public juce::Component
+{
+public:
+    std::function<void(const Selection&)> onSelect;
+    std::function<void(uint32_t, bool)> onToggle;
+
+    void setLayout(const sm::ChainLayout& newLayout, const Selection& sel)
+    {
+        layout = newLayout;
+        selection = sel;
+        layoutTiles();
+        repaint();
+    }
+
+    void setSelection(const Selection& sel)
+    {
+        selection = sel;
+        repaint();
+    }
+
+    void resized() override { layoutTiles(); }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(panelColour);
+        for (const auto& box : splitBoxes)
+        {
+            g.setColour(dimText.withAlpha(0.6f));
+            g.drawRoundedRectangle(box.toFloat().reduced(1.0f), 6.0f, 1.0f);
+        }
+        if (tiles.empty())
+        {
+            g.setColour(dimText);
+            g.drawText("Empty chain: use Add block", getLocalBounds(), juce::Justification::centred);
+        }
+        for (const auto& t : tiles)
+            paintTile(g, t);
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        for (const auto& t : tiles)
+            if (t.bounds.contains(e.getPosition()))
+            {
+                if (t.slotId != 0 && ledBounds(t).contains(e.getPosition()))
+                {
+                    onToggle(t.slotId, !t.enabled);
+                    return;
+                }
+                onSelect(t.selection);
+                return;
+            }
+    }
+
+private:
+    struct Tile
+    {
+        juce::Rectangle<int> bounds;
+        uint32_t slotId = 0; // 0: an empty path placeholder
+        juce::String name;
+        juce::Colour colour;
+        bool enabled = true;
+        bool mixer = false;
+        Selection selection;
+    };
+
+    static juce::Rectangle<int> ledBounds(const Tile& t) { return {t.bounds.getX() + 8, t.bounds.getY() + 8, 12, 12}; }
+
+    void paintTile(juce::Graphics& g, const Tile& t) const
+    {
+        const bool selected = (t.slotId != 0 && t.slotId == selection.slotId)
+                              || (t.slotId == 0 && selection.emptyPath && selection.node == t.selection.node
+                                  && selection.path == t.selection.path);
+        const auto r = t.bounds.toFloat();
+        if (t.slotId == 0)
+        {
+            g.setColour(dimText.withAlpha(selected ? 0.9f : 0.4f));
+            const float dashes[] = {4.0f, 4.0f};
+            juce::Path outline;
+            outline.addRoundedRectangle(r.reduced(1.0f), 6.0f);
+            juce::PathStrokeType(1.0f).createDashedStroke(outline, outline, dashes, 2);
+            g.fillPath(outline);
+            g.drawText(t.name, t.bounds, juce::Justification::centred);
+            return;
+        }
+
+        g.setColour(t.colour.withAlpha(t.enabled ? 1.0f : 0.35f));
+        g.fillRoundedRectangle(r, 6.0f);
+        if (selected)
+        {
+            g.setColour(accent);
+            g.drawRoundedRectangle(r.reduced(1.0f), 6.0f, 2.5f);
+        }
+        if (!t.mixer)
+        {
+            g.setColour(t.enabled ? juce::Colours::red.brighter(0.4f) : juce::Colours::black.withAlpha(0.5f));
+            g.fillEllipse(ledBounds(t).toFloat());
+        }
+        g.setColour(textColour.withAlpha(t.enabled ? 1.0f : 0.6f));
+        g.setFont(juce::FontOptions(13.0f));
+        g.drawFittedText(t.name, t.bounds.reduced(6, 4).withTrimmedTop(16), juce::Justification::centred, 2);
+    }
+
+    Tile blockTile(const sm::ChainBlockRef& ref, size_t node, int path) const
+    {
+        const auto info = infoFor(ref.typeId);
+        Tile t;
+        t.slotId = ref.slotId;
+        t.name = info.name;
+        t.colour = categoryColour(info.category);
+        t.enabled = ref.store->enabled.load();
+        t.mixer = ref.typeId == sm::blocks::mixerTypeId;
+        t.selection = {ref.slotId, node, path, false};
+        return t;
+    }
+
+    void layoutTiles()
+    {
+        tiles.clear();
+        splitBoxes.clear();
+        constexpr int tileW = 96, tileH = 64, gap = 10;
+        const int midY = getHeight() / 2;
+        int x = gap;
+
+        for (size_t n = 0; n < layout.nodes.size(); ++n)
+        {
+            const auto& node = layout.nodes[n];
+            if (node.kind == sm::ChainNode::Kind::Block)
+            {
+                auto t = blockTile(node.block, n, -1);
+                t.bounds = {x, midY - tileH / 2, tileW, tileH};
+                tiles.push_back(t);
+                x += tileW + gap;
+                continue;
+            }
+
+            const int boxX = x;
+            x += gap / 2;
+            const size_t longest = std::max<size_t>({node.pathA.size(), node.pathB.size(), 1});
+            for (int p = 0; p < 2; ++p)
+            {
+                const auto& path = p == 0 ? node.pathA : node.pathB;
+                const int y = p == 0 ? midY - tileH - gap / 2 : midY + gap / 2;
+                int px = x;
+                if (path.empty())
+                {
+                    Tile t;
+                    t.name = p == 0 ? "Path A: empty" : "Path B: empty";
+                    t.selection = {0, n, p, true};
+                    t.bounds = {px, y, tileW, tileH};
+                    tiles.push_back(t);
+                }
+                for (const auto& ref : path)
+                {
+                    auto t = blockTile(ref, n, p);
+                    t.bounds = {px, y, tileW, tileH};
+                    tiles.push_back(t);
+                    px += tileW + gap;
+                }
+            }
+            x += static_cast<int>(longest) * (tileW + gap);
+            auto mixer = blockTile(node.mixer, n, -1);
+            mixer.bounds = {x, midY - tileH / 2, 60, tileH};
+            tiles.push_back(mixer);
+            x += 60 + gap / 2;
+            splitBoxes.push_back({boxX, midY - tileH - gap, x - boxX, 2 * tileH + 2 * gap});
+            x += gap;
+        }
+        setSize(std::max(x, getParentWidth()), getHeight());
+    }
+
+    sm::ChainLayout layout;
+    Selection selection;
+    std::vector<Tile> tiles;
+    std::vector<juce::Rectangle<int>> splitBoxes;
+};
+
+// ---- Parameter panel -------------------------------------------------------------------------
+
+class SuperModelerEditor::ParameterPanel final : public juce::Component
+{
+public:
+    explicit ParameterPanel(SuperModelerProcessor& p) : processor(p)
+    {
+        loadIr.onClick = [this] { chooseImpulseFile(); };
+        builtIn.onClick = [this] {
+            processor.useBuiltInImpulse(slotId);
+            refresh();
+        };
+        for (auto* c : {&title, &irName})
+        {
+            c->setColour(juce::Label::textColourId, textColour);
+            addChildComponent(c);
+        }
+        title.setFont(juce::FontOptions(16.0f, juce::Font::bold));
+        addChildComponent(loadIr);
+        addChildComponent(builtIn);
+    }
+
+    void show(uint32_t newSlot)
+    {
+        slotId = newSlot;
+        controls.clear();
+        const auto* ref = sm::chain::findBlock(processor.getLayout(), slotId);
+        isCab = ref != nullptr && ref->typeId == "cab.ir";
+        title.setVisible(ref != nullptr);
+        loadIr.setVisible(isCab);
+        builtIn.setVisible(isCab);
+        irName.setVisible(isCab);
+        if (ref == nullptr)
+        {
+            resized();
+            repaint();
+            return;
+        }
+
+        info = infoFor(ref->typeId);
+        store = ref->store;
+        title.setText(info.name, juce::dontSendNotification);
+        for (size_t i = 0; i < info.parameters.size(); ++i)
+            controls.push_back(makeControl(static_cast<int>(i)));
+        refresh();
+        resized();
+        repaint();
+    }
+
+    /** Follows host automation and other changes. */
+    void refresh()
+    {
+        if (!store)
+            return;
+        for (auto& c : controls)
+        {
+            const float v = store->get(static_cast<size_t>(c->index));
+            if (c->slider && !c->slider->isMouseButtonDown())
+                c->slider->setValue(v, juce::dontSendNotification);
+            if (c->combo)
+                c->combo->setSelectedItemIndex(static_cast<int>(v), juce::dontSendNotification);
+            if (c->toggle)
+                c->toggle->setToggleState(v >= 0.5f, juce::dontSendNotification);
+        }
+        if (isCab)
+            irName.setText("IR: " + processor.getImpulseName(slotId), juce::dontSendNotification);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(panelColour.darker(0.15f));
+        if (!store)
+        {
+            g.setColour(dimText);
+            g.drawText("Select a block to edit it", getLocalBounds(), juce::Justification::centred);
+        }
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced(10);
+        auto top = area.removeFromTop(26);
+        title.setBounds(top.removeFromLeft(220));
+        if (isCab)
+        {
+            builtIn.setBounds(top.removeFromRight(80));
+            top.removeFromRight(6);
+            loadIr.setBounds(top.removeFromRight(100));
+            top.removeFromRight(10);
+            irName.setBounds(top);
+        }
+        area.removeFromTop(6);
+
+        constexpr int w = 92;
+        int x = area.getX();
+        for (auto& c : controls)
+        {
+            juce::Rectangle<int> cell{x, area.getY(), w, area.getHeight()};
+            c->label.setBounds(cell.removeFromBottom(20));
+            if (c->slider)
+                c->slider->setBounds(cell);
+            if (c->combo)
+                c->combo->setBounds(cell.withSizeKeepingCentre(w - 6, 26));
+            if (c->toggle)
+                c->toggle->setBounds(cell.withSizeKeepingCentre(w - 6, 26));
+            x += w + 6;
+        }
+    }
+
+private:
+    struct Control
+    {
+        int index = 0;
+        juce::Label label;
+        std::unique_ptr<juce::Slider> slider;
+        std::unique_ptr<juce::ComboBox> combo;
+        std::unique_ptr<juce::ToggleButton> toggle;
+    };
+
+    std::unique_ptr<Control> makeControl(int index)
+    {
+        auto c = std::make_unique<Control>();
+        c->index = index;
+        const auto spec = info.parameters[static_cast<size_t>(index)];
+        c->label.setText(spec.name, juce::dontSendNotification);
+        c->label.setJustificationType(juce::Justification::centred);
+        c->label.setColour(juce::Label::textColourId, dimText);
+        addAndMakeVisible(c->label);
+
+        auto* control = processor.controlFor(slotId, index);
+        auto begin = [control] {
+            if (control)
+                control->beginChangeGesture();
+        };
+        auto end = [control] {
+            if (control)
+                control->endChangeGesture();
+        };
+        const uint32_t slot = slotId;
+
+        switch (spec.curve)
+        {
+        case sm::ParameterCurve::Choice:
+        {
+            c->combo = std::make_unique<juce::ComboBox>();
+            for (size_t i = 0; i < spec.choices.size(); ++i)
+                c->combo->addItem(spec.choices[i], static_cast<int>(i) + 1);
+            c->combo->onChange = [this, slot, index, begin, end, box = c->combo.get()] {
+                begin();
+                processor.setBlockParameter(slot, index, static_cast<float>(box->getSelectedItemIndex()));
+                end();
+            };
+            addAndMakeVisible(*c->combo);
+            break;
+        }
+        case sm::ParameterCurve::Toggle:
+        {
+            c->toggle = std::make_unique<juce::ToggleButton>(spec.name);
+            c->toggle->onClick = [this, slot, index, begin, end, button = c->toggle.get()] {
+                begin();
+                processor.setBlockParameter(slot, index, button->getToggleState() ? 1.0f : 0.0f);
+                end();
+            };
+            addAndMakeVisible(*c->toggle);
+            break;
+        }
+        case sm::ParameterCurve::Linear:
+        case sm::ParameterCurve::Logarithmic:
+        {
+            auto s = std::make_unique<juce::Slider>(juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
+            s->setRange(spec.minValue, spec.maxValue);
+            s->setDoubleClickReturnValue(true, spec.defaultValue);
+            s->setColour(juce::Slider::rotarySliderFillColourId, accent);
+            s->setTextBoxStyle(juce::Slider::TextBoxBelow, false, 80, 18);
+            // Knob travel follows the parameter's own curve.
+            s->setNormalisableRange({spec.minValue, spec.maxValue,
+                                     [spec](double, double, double n) { return static_cast<double>(spec.fromNormalised(static_cast<float>(n))); },
+                                     [spec](double, double, double v) { return static_cast<double>(spec.toNormalised(static_cast<float>(v))); }});
+            s->textFromValueFunction = [spec](double v) { return juce::String(spec.toText(static_cast<float>(v))); };
+            s->valueFromTextFunction = [](const juce::String& t) { return t.getDoubleValue(); };
+            s->onDragStart = begin;
+            s->onDragEnd = end;
+            s->onValueChange = [this, slot, index, slider = s.get()] {
+                processor.setBlockParameter(slot, index, static_cast<float>(slider->getValue()));
+            };
+            c->slider = std::move(s);
+            addAndMakeVisible(*c->slider);
+            break;
+        }
+        }
+        return c;
+    }
+
+    void chooseImpulseFile()
+    {
+        chooser = std::make_unique<juce::FileChooser>("Load a cabinet impulse response",
+                                                      juce::File::getSpecialLocation(juce::File::userHomeDirectory),
+                                                      "*.wav;*.aif;*.aiff;*.flac");
+        const auto mode = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
+        juce::Component::SafePointer<ParameterPanel> safe(this);
+        const uint32_t slot = slotId;
+        chooser->launchAsync(mode, [safe, slot](const juce::FileChooser& fc) {
+            if (safe == nullptr || fc.getResult() == juce::File())
+                return;
+            const auto error = safe->processor.loadImpulseFile(slot, fc.getResult());
+            if (error.isNotEmpty())
+                juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+                                                 .withIconType(juce::MessageBoxIconType::WarningIcon)
+                                                 .withTitle("Load IR")
+                                                 .withMessage(error)
+                                                 .withButton("OK", 1),
+                                             nullptr);
+            safe->refresh();
+        });
+    }
+
+    SuperModelerProcessor& processor;
+    uint32_t slotId = 0;
+    sm::BlockInfo info;
+    std::shared_ptr<sm::ParameterStore> store;
+    std::vector<std::unique_ptr<Control>> controls;
+    bool isCab = false;
+    juce::Label title, irName;
+    juce::TextButton loadIr{"Load IR..."}, builtIn{"Built-in"};
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
+// ---- Editor ----------------------------------------------------------------------------------
+
+SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p) : AudioProcessorEditor(p), processor(p)
+{
+    lookAndFeel.setColourScheme(juce::LookAndFeel_V4::getMidnightColourScheme());
+    setLookAndFeel(&lookAndFeel);
+
+    chainView = std::make_unique<ChainView>();
+    chainView->onSelect = [this](const Selection& s) { select(s); };
+    chainView->onToggle = [this](uint32_t slot, bool on) {
+        processor.setBlockEnabled(slot, on);
+        chainView->setLayout(processor.getLayout(), selection);
+    };
+    addAndMakeVisible(*chainView);
+
+    panel = std::make_unique<ParameterPanel>(processor);
+    addAndMakeVisible(*panel);
+
+    addButton.onClick = [this] { showAddMenu(); };
+    removeButton.onClick = [this] {
+        processor.removeBlock(selection.slotId);
+        select({});
+    };
+    leftButton.onClick = [this] { moveSelected(-1); };
+    rightButton.onClick = [this] { moveSelected(+1); };
+    splitButton.onClick = [this] {
+        const auto pos = insertPosition();
+        processor.addSplit(pos.path < 0 ? pos.node : pos.node + 1);
+        rebuild();
+    };
+    unsplitButton.onClick = [this] {
+        processor.removeSplit(selection.node);
+        select({});
+    };
+    for (auto* b : {&addButton, &removeButton, &leftButton, &rightButton, &splitButton, &unsplitButton})
+        addAndMakeVisible(b);
+
+    auto setUpGain = [this](juce::Slider& s, juce::Label& l, juce::RangedAudioParameter& param,
+                            std::unique_ptr<juce::SliderParameterAttachment>& attachment) {
+        s.setSliderStyle(juce::Slider::LinearHorizontal);
+        s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 70, 20);
+        attachment = std::make_unique<juce::SliderParameterAttachment>(param, s);
+        l.setColour(juce::Label::textColourId, dimText);
+        addAndMakeVisible(s);
+        addAndMakeVisible(l);
+    };
+    setUpGain(inputSlider, inputLabel, *processor.getInputGainParameter(), inputAttachment);
+    setUpGain(outputSlider, outputLabel, *processor.getOutputGainParameter(), outputAttachment);
+
+    setResizable(true, true);
+    setResizeLimits(720, 420, 2400, 1200);
+    setSize(960, 480);
+    rebuild();
+    startTimerHz(15);
+}
+
+SuperModelerEditor::~SuperModelerEditor()
+{
+    setLookAndFeel(nullptr);
 }
 
 void SuperModelerEditor::paint(juce::Graphics& g)
 {
-    g.fillAll(getLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId));
+    g.fillAll(background);
+    g.setColour(textColour);
+    g.setFont(juce::FontOptions(18.0f, juce::Font::bold));
+    g.drawText("SuperModeler", 12, 8, 200, 28, juce::Justification::centredLeft);
 }
 
 void SuperModelerEditor::resized()
 {
-    auto area = getLocalBounds();
-    auto bar = area.removeFromTop(barHeight).reduced(6, 4);
-    builtInButton.setBounds(bar.removeFromRight(80));
-    bar.removeFromRight(6);
-    loadButton.setBounds(bar.removeFromRight(100));
-    cabLabel.setBounds(bar);
-    parameterEditor.setBounds(area);
+    auto area = getLocalBounds().reduced(10);
+    auto top = area.removeFromTop(32);
+    top.removeFromLeft(170);
+    for (auto* b : {&addButton, &removeButton, &leftButton, &rightButton, &splitButton, &unsplitButton})
+    {
+        const int w = b == &leftButton || b == &rightButton ? 34 : 100;
+        b->setBounds(top.removeFromLeft(w).reduced(2));
+    }
+
+    auto bottom = area.removeFromBottom(30);
+    inputLabel.setBounds(bottom.removeFromLeft(50));
+    inputSlider.setBounds(bottom.removeFromLeft(260));
+    bottom.removeFromLeft(20);
+    outputLabel.setBounds(bottom.removeFromLeft(56));
+    outputSlider.setBounds(bottom.removeFromLeft(260));
+
+    area.removeFromTop(6);
+    chainView->setBounds(area.removeFromTop(area.getHeight() / 2));
+    area.removeFromTop(8);
+    panel->setBounds(area);
 }
 
 void SuperModelerEditor::timerCallback()
 {
-    const auto slot = cabSlot();
-    loadButton.setEnabled(slot != 0);
-    builtInButton.setEnabled(slot != 0);
-    const auto text = slot != 0 ? "Cab IR: " + processor.getImpulseName(slot) : juce::String("No cab in the chain");
-    if (cabLabel.getText() != text)
-        cabLabel.setText(text, juce::dontSendNotification);
+    if (shownLayoutVersion != processor.getLayoutVersion())
+        rebuild();
+    panel->refresh();
+    chainView->setLayout(processor.getLayout(), selection); // on/off may follow automation
 }
 
-void SuperModelerEditor::chooseImpulseFile()
+void SuperModelerEditor::rebuild()
 {
-    chooser = std::make_unique<juce::FileChooser>("Load a cabinet impulse response",
-                                                  juce::File::getSpecialLocation(juce::File::userHomeDirectory),
-                                                  "*.wav;*.aif;*.aiff;*.flac");
-    const auto mode = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
-    chooser->launchAsync(mode, [this](const juce::FileChooser& fc) {
-        const auto file = fc.getResult();
-        if (file == juce::File())
+    shownLayoutVersion = processor.getLayoutVersion();
+    if (selection.slotId != 0 && sm::chain::findBlock(processor.getLayout(), selection.slotId) == nullptr)
+        selection = {};
+    if (selection.slotId != 0)
+        if (const auto pos = sm::chain::positionOf(processor.getLayout(), selection.slotId))
+        {
+            selection.node = pos->node;
+            selection.path = pos->path;
+        }
+    chainView->setLayout(processor.getLayout(), selection);
+    panel->show(selection.slotId);
+    updateButtons();
+}
+
+void SuperModelerEditor::select(const Selection& s)
+{
+    selection = s;
+    rebuild();
+}
+
+void SuperModelerEditor::updateButtons()
+{
+    const auto& layout = processor.getLayout();
+    const auto* ref = sm::chain::findBlock(layout, selection.slotId);
+    const bool isMixer = ref != nullptr && ref->typeId == sm::blocks::mixerTypeId;
+    const bool inSplit = selection.node < layout.nodes.size() && layout.nodes[selection.node].kind == sm::ChainNode::Kind::Split
+                         && (selection.slotId != 0 || selection.emptyPath);
+    removeButton.setEnabled(ref != nullptr && !isMixer);
+    leftButton.setEnabled(ref != nullptr && !isMixer);
+    rightButton.setEnabled(ref != nullptr && !isMixer);
+    unsplitButton.setEnabled(inSplit);
+}
+
+sm::ChainPosition SuperModelerEditor::insertPosition() const
+{
+    const auto& layout = processor.getLayout();
+    if (selection.emptyPath)
+        return {selection.node, selection.path, 0};
+    const auto* ref = sm::chain::findBlock(layout, selection.slotId);
+    if (ref == nullptr)
+        return {layout.nodes.size(), -1, 0};
+    if (ref->typeId == sm::blocks::mixerTypeId)
+        return {selection.node + 1, -1, 0}; // after the split
+    const auto pos = sm::chain::positionOf(layout, selection.slotId);
+    if (pos->path < 0)
+        return {pos->node + 1, -1, 0};
+    return {pos->node, pos->path, pos->index + 1};
+}
+
+void SuperModelerEditor::showAddMenu()
+{
+    juce::PopupMenu menu;
+    std::map<sm::BlockCategory, juce::PopupMenu> byCategory;
+    const auto& types = sm::blocks::blockTypes();
+    for (size_t i = 0; i < types.size(); ++i)
+        byCategory[types[i].category].addItem(static_cast<int>(i) + 1, types[i].name);
+    for (auto& [category, sub] : byCategory)
+        menu.addSubMenu(sm::toString(category), sub);
+
+    juce::Component::SafePointer<SuperModelerEditor> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(addButton), [safe](int result) {
+        if (safe == nullptr || result <= 0)
             return;
-        const auto error = processor.loadImpulseFile(cabSlot(), file);
-        if (error.isNotEmpty())
-            juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                                             .withIconType(juce::MessageBoxIconType::WarningIcon)
-                                             .withTitle("Load IR")
-                                             .withMessage(error)
-                                             .withButton("OK", 1),
-                                         nullptr);
-        timerCallback();
+        const auto& info = sm::blocks::blockTypes()[static_cast<size_t>(result - 1)];
+        const auto slot = safe->processor.addBlock(info.typeId, safe->insertPosition());
+        if (slot != 0)
+            safe->select({slot, 0, -1, false});
     });
 }
 
-uint32_t SuperModelerEditor::cabSlot() const
+void SuperModelerEditor::moveSelected(int direction)
 {
-    for (const auto* ref : sm::chain::allBlocks(processor.getLayout()))
-        if (ref->typeId == "cab.ir")
-            return ref->slotId;
-    return 0;
+    const auto pos = sm::chain::positionOf(processor.getLayout(), selection.slotId);
+    if (!pos)
+        return;
+    // Positions are given as before the move: "after the next one" is two steps on.
+    sm::ChainPosition to = *pos;
+    if (pos->path < 0)
+    {
+        if (direction < 0 && pos->node == 0)
+            return;
+        to.node = direction < 0 ? pos->node - 1 : pos->node + 2;
+    }
+    else
+    {
+        if (direction < 0 && pos->index == 0)
+            return;
+        to.index = direction < 0 ? pos->index - 1 : pos->index + 2;
+    }
+    processor.moveBlock(selection.slotId, to);
+    rebuild();
 }

@@ -75,6 +75,9 @@ public:
     sm::Preset makePreset() const;
     void applyPreset(const sm::Preset& preset);
 
+    juce::AudioParameterFloat* getInputGainParameter() const noexcept { return inputGain; }
+    juce::AudioParameterFloat* getOutputGainParameter() const noexcept { return outputGain; }
+
     /** Bumped on every structural change, so editors know to rebuild. */
     int getLayoutVersion() const noexcept { return layoutVersion; }
 
