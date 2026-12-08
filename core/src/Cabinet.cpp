@@ -121,6 +121,18 @@ bool Cabinet::isUsingBuiltIn() const
     return builtIn;
 }
 
+std::vector<float> Cabinet::getUserImpulse() const
+{
+    std::lock_guard lock(mutex);
+    return builtIn ? std::vector<float>{} : sourceImpulse;
+}
+
+double Cabinet::getUserImpulseRate() const
+{
+    std::lock_guard lock(mutex);
+    return sourceRate;
+}
+
 std::string Cabinet::getImpulseName() const
 {
     std::lock_guard lock(mutex);

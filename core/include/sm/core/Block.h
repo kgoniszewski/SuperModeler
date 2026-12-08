@@ -41,6 +41,26 @@ struct BlockInfo
 };
 
 /**
+ * The live values of one block's parameters, plus its on/off switch. Shared between the editing
+ * model and every instance of the block (during a chain change the old and the new instance run
+ * side by side), so a value set from any thread reaches whichever instance is playing.
+ */
+class ParameterStore
+{
+public:
+    explicit ParameterStore(const std::vector<ParameterSpec>& specs);
+
+    size_t size() const noexcept { return values.size(); }
+    float get(size_t index) const noexcept { return values[index].load(std::memory_order_relaxed); }
+    void set(size_t index, float value) noexcept { values[index].store(value, std::memory_order_relaxed); }
+
+    std::atomic<bool> enabled{true};
+
+private:
+    std::vector<std::atomic<float>> values;
+};
+
+/**
  * Base class of every block in the signal chain (amp, cab, delay, EQ...).
  *
  * Threading contract:
@@ -52,7 +72,8 @@ struct BlockInfo
 class Block
 {
 public:
-    explicit Block(BlockInfo info);
+    /** With no store, the block makes its own (defaults); pass one to share it. */
+    explicit Block(BlockInfo info, std::shared_ptr<ParameterStore> store = nullptr);
     virtual ~Block() = default;
 
     Block(const Block&) = delete;
@@ -72,6 +93,15 @@ public:
     /** audio has 1 channel for a mono block, 2 for a stereo block; numSamples <= maxBlockSize. */
     virtual void process(AudioView audio) noexcept = 0;
 
+    const std::shared_ptr<ParameterStore>& getParameterStore() const noexcept { return values; }
+    bool isEnabled() const noexcept { return values->enabled.load(std::memory_order_relaxed); }
+
+    /**
+     * Copies state that is not a parameter (a loaded IR, for instance) from another instance of the
+     * same type, when a chain is rebuilt. Non-audio thread; may allocate.
+     */
+    virtual void copyStateFrom(const Block& /*other*/) {}
+
     /** Latency added at the host sample rate. */
     virtual int getLatencySamples() const noexcept { return 0; }
     /** How long the block keeps sounding after its input stops (delays, reverbs). */
@@ -79,11 +109,11 @@ public:
 
 protected:
     /** Shorthand for process(): the current value of a parameter. */
-    float param(int index) const noexcept { return values[static_cast<size_t>(index)].load(std::memory_order_relaxed); }
+    float param(int index) const noexcept { return values->get(static_cast<size_t>(index)); }
 
 private:
     BlockInfo info;
-    std::unique_ptr<std::atomic<float>[]> values;
+    std::shared_ptr<ParameterStore> values;
 };
 
 } // namespace sm

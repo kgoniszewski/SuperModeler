@@ -10,24 +10,31 @@ namespace sm
 namespace
 {
 constexpr double gainRampSeconds = 0.02;
-constexpr int oversamplingStages = 2; // 4x
-constexpr double controlGlide = 0.25; // per block, towards the knob target
-} // namespace
+}
+
+Engine::Engine() = default;
+Engine::~Engine() = default;
 
 void Engine::prepare(const ProcessSpec& newSpec)
 {
+    // The host has stopped audio: everything can be replaced directly.
     spec = newSpec;
+    prepared = true;
     inputGain.prepare(spec.sampleRate, gainRampSeconds);
     outputGain.prepare(spec.sampleRate, gainRampSeconds);
+    for (auto* v : {&inL, &inR, &oldL, &oldR})
+        v->assign(static_cast<size_t>(spec.maxBlockSize), 0.0f);
+    fadeLength = std::max(1, static_cast<int>(crossfadeSeconds * spec.sampleRate));
 
-    gate.prepare(spec.sampleRate);
-    oversampler.prepare(oversamplingStages, spec.maxBlockSize);
-    amp.prepare(spec.sampleRate * oversampler.getFactor());
-    cabinet.prepare(spec.sampleRate);
-
-    currentControls = {controls.volume.load(), controls.treble.load(), controls.middle.load(), controls.bass.load(),
-                       controls.presence.load()};
-    amp.setControls(currentControls);
+    auto chain = std::shared_ptr<ChainProcessor>(ChainProcessor::build(layout, spec, newest.get()));
+    chain->generation = nextGeneration++;
+    pending.store(nullptr);
+    fadingOut = nullptr;
+    fadeRemaining = 0;
+    active = chain.get();
+    oldestInUse.store(chain->generation);
+    graveyard.clear();
+    newest = std::move(chain);
     reset();
 }
 
@@ -35,15 +42,51 @@ void Engine::reset() noexcept
 {
     inputGain.setCurrentAndTarget(decibelsToGain(inputGainDb.load(std::memory_order_relaxed)));
     outputGain.setCurrentAndTarget(decibelsToGain(outputGainDb.load(std::memory_order_relaxed)));
-    gate.reset();
-    oversampler.reset();
-    amp.reset();
-    cabinet.reset();
+    if (active != nullptr)
+        active->reset();
+}
+
+void Engine::setLayout(const ChainLayout& newLayout)
+{
+    layout = newLayout;
+    if (!prepared)
+        return;
+    auto chain = std::shared_ptr<ChainProcessor>(ChainProcessor::build(layout, spec, newest.get()));
+    chain->generation = nextGeneration++;
+    publish(std::move(chain));
+}
+
+void Engine::publish(std::shared_ptr<ChainProcessor> chain)
+{
+    graveyard.push_back(newest);
+    newest = std::move(chain);
+    // A chain still waiting is simply replaced; it stays in the graveyard until it is safe to free.
+    pending.exchange(newest.get(), std::memory_order_acq_rel);
+    collectGarbage();
+}
+
+void Engine::collectGarbage()
+{
+    const uint64_t inUse = oldestInUse.load(std::memory_order_acquire);
+    const ChainProcessor* waiting = pending.load(std::memory_order_acquire);
+    std::erase_if(graveyard, [&](const std::shared_ptr<ChainProcessor>& c) {
+        return !c || (c->generation < inUse && c.get() != waiting);
+    });
+}
+
+Block* Engine::findBlock(uint32_t slotId) const noexcept
+{
+    return newest ? newest->findBlock(slotId) : nullptr;
 }
 
 int Engine::getLatencySamples() const noexcept
 {
-    return static_cast<int>(std::lround(oversampler.getLatencyInSamples()));
+    return newest ? newest->getLatencySamples() : 0;
+}
+
+double Engine::getTailSeconds() const noexcept
+{
+    return newest ? newest->getTailSeconds() : 0.0;
 }
 
 void Engine::setInputGainDb(float decibels) noexcept
@@ -61,57 +104,84 @@ float Engine::clampGain(float decibels) noexcept
     return std::clamp(decibels, minGainDb, maxGainDb);
 }
 
-void Engine::updateAmpControls() noexcept
+void Engine::processChunk(float* left, float* right, int n, bool stereo) noexcept
 {
-    auto glide = [](double& current, float target) { current += controlGlide * (target - current); };
-    glide(currentControls.volume, controls.volume.load(std::memory_order_relaxed));
-    glide(currentControls.treble, controls.treble.load(std::memory_order_relaxed));
-    glide(currentControls.middle, controls.middle.load(std::memory_order_relaxed));
-    glide(currentControls.bass, controls.bass.load(std::memory_order_relaxed));
-    glide(currentControls.presence, controls.presence.load(std::memory_order_relaxed));
-    amp.setControls(currentControls);
-}
-
-void Engine::processChunk(float* mono, int numSamples) noexcept
-{
-    for (int i = 0; i < numSamples; ++i)
-        mono[i] = static_cast<float>(gate.processSample(mono[i] * inputGain.next()));
-
-    if (!ampBypassed.load(std::memory_order_relaxed))
+    for (int i = 0; i < n; ++i)
     {
-        updateAmpControls();
-        for (int i = 0; i < numSamples; ++i)
-            mono[i] = static_cast<float>(mono[i] * inputVoltsAtFullScale);
-
-        float* up = oversampler.upsample(mono, numSamples);
-        const int upCount = numSamples * oversampler.getFactor();
-        for (int i = 0; i < upCount; ++i)
-            up[i] = static_cast<float>(amp.processSample(up[i]));
-        oversampler.downsample(up, mono, numSamples);
+        const float g = inputGain.next();
+        left[i] *= g;
+        if (stereo)
+            right[i] *= g;
     }
 
-    cabinet.process(mono, numSamples);
+    // Take a new chain when no crossfade is running.
+    if (fadingOut == nullptr)
+        if (ChainProcessor* next = pending.exchange(nullptr, std::memory_order_acq_rel))
+        {
+            fadingOut = active;
+            active = next;
+            fadeRemaining = fadingOut != nullptr ? fadeLength : 0;
+            if (fadingOut == nullptr)
+                oldestInUse.store(active->generation, std::memory_order_release);
+        }
 
-    for (int i = 0; i < numSamples; ++i)
-        mono[i] *= outputGain.next();
+    if (fadingOut != nullptr)
+    {
+        std::copy(left, left + n, oldL.data());
+        std::copy(stereo ? right : left, (stereo ? right : left) + n, oldR.data());
+        fadingOut->process(oldL.data(), oldR.data(), n, stereo);
+    }
+
+    if (active != nullptr)
+        active->process(left, right, n, stereo);
+    else if (!stereo)
+        std::copy(left, left + n, right);
+
+    if (fadingOut != nullptr)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            const float t = fadeRemaining > 0 ? static_cast<float>(fadeRemaining) / static_cast<float>(fadeLength) : 0.0f;
+            left[i] = (1.0f - t) * left[i] + t * oldL[static_cast<size_t>(i)];
+            right[i] = (1.0f - t) * right[i] + t * oldR[static_cast<size_t>(i)];
+            if (fadeRemaining > 0)
+                --fadeRemaining;
+        }
+        if (fadeRemaining == 0)
+        {
+            fadingOut = nullptr;
+            oldestInUse.store(active->generation, std::memory_order_release);
+        }
+    }
+
+    for (int i = 0; i < n; ++i)
+    {
+        const float g = outputGain.next();
+        left[i] *= g;
+        right[i] *= g;
+    }
 }
 
-void Engine::process(AudioView audio) noexcept
+void Engine::process(AudioView audio, bool stereoInput) noexcept
 {
     if (audio.numSamples <= 0 || audio.numChannels <= 0)
         return;
 
     inputGain.setTarget(decibelsToGain(inputGainDb.load(std::memory_order_relaxed)));
     outputGain.setTarget(decibelsToGain(outputGainDb.load(std::memory_order_relaxed)));
-    gate.setThresholdDb(gateDb.load(std::memory_order_relaxed));
 
-    // Mono guitar chain on channel 0, in chunks no larger than prepared for.
-    float* mono = audio.channel(0);
+    const bool stereo = stereoInput && audio.numChannels >= 2;
+    float* left = audio.channel(0);
     for (int pos = 0; pos < audio.numSamples; pos += spec.maxBlockSize)
-        processChunk(mono + pos, std::min(spec.maxBlockSize, audio.numSamples - pos));
+    {
+        const int n = std::min(spec.maxBlockSize, audio.numSamples - pos);
+        // With a mono output there is no right channel to write: use scratch.
+        float* right = audio.numChannels >= 2 ? audio.channel(1) + pos : inR.data();
+        processChunk(left + pos, right, n, stereo);
+    }
 
-    for (int ch = 1; ch < audio.numChannels; ++ch)
-        std::copy(mono, mono + audio.numSamples, audio.channel(ch));
+    for (int ch = 2; ch < audio.numChannels; ++ch)
+        std::copy(left, left + audio.numSamples, audio.channel(ch));
 }
 
 } // namespace sm
