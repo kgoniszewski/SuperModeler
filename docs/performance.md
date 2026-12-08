@@ -24,8 +24,21 @@ x86 container (Xeon 2.3 GHz), block 128:
 | Power amp | 3.2 % | 3.2 % | 1.8 % |
 | Cabinet IR | 0.9 % | 0.9 % | 0.9 % |
 
-GitHub's virtual Apple M1 runner after solver tuning: 19–22 % for the whole chain. Shared virtual
-runners are slower than a real Mac, so treat their numbers as an upper bound.
+Real hardware, Mac mini (Apple Silicon), block 128, after solver tuning (before the tables):
+
+| Part | Mac mini |
+| --- | --- |
+| Whole chain | 8.6 % |
+| Oversampler up + down | 0.7 % |
+| Triode V1 | 2.8 % |
+| Triode V2 | 3.0 % |
+| Tone stack | 0.3 % |
+| Power amp | 1.7 % |
+| Cabinet IR | 0.5 % |
+
+GitHub's virtual Apple M1 runner after solver tuning: 19–22 % for the whole chain, more than twice the
+Mac mini. Shared virtual runners are much slower than a real Mac, so treat their numbers as an upper
+bound and compare runs with each other, not with the budget.
 
 ## What was done
 
@@ -47,6 +60,8 @@ We keep the nodal circuit solver and speed up only its static nonlinear function
 Tabulating a whole stage (a 2D/3D table of the solved circuit) would lose the per-sample supply sag
 and the exact capacitor dynamics, and costs memory per amp, for a gain we don't need now.
 
-Budget for one amp with its cab: at most 10 % of one core on an M1 at 48 kHz. Remaining options if
+The plan's budget is below 10 % of one M1 core for a full chain (amp, cab and 4 effects) at 48 kHz.
+Amp and cab already fit on a real Mac (8.6 % before the tables, which save about a fifth more on
+x86), leaving room for the effects. Remaining options if
 a later amp needs it: tabulate the plate-current power law, run the cathode-bypass stages at 2x
 instead of 4x, or vectorise across the stereo or dual-amp paths.
