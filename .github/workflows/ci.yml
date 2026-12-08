@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-tests:
+    name: DSP core tests (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DSM_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  macos:
+    name: Plug-ins and app (macOS, Apple Silicon)
+    runs-on: macos-15
+    env:
+      ARTEFACTS: build/plugin/SuperModeler_artefacts/Release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache fetched dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'tests/CMakeLists.txt') }}
+
+      - name: Configure (Xcode generator, required for AUv3)
+        run: >
+          cmake -S . -B build -G Xcode
+          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY="-"
+          -DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM=""
+
+      - name: Build
+        run: cmake --build build --config Release --parallel -- -quiet
+
+      - name: Test DSP core
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Validate AU with auval
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "$ARTEFACTS/AU/SuperModeler.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -a | grep -i Smdl
+          auval -strict -v aufx Smd1 Smdl
+
+      # The AU is covered by Apple's auval in strict mode above (what Logic Pro runs).
+      # pluginval reports "No types found" for the ad-hoc signed AU on hosted runners even
+      # though auval finds it; see docs/ci.md. Revisit once releases are Developer ID signed.
+      - name: Validate VST3 with pluginval
+        run: |
+          curl -sSfL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --skip-gui-tests --validate-in-process \
+            --timeout-ms 300000 "$ARTEFACTS/VST3/SuperModeler.vst3"
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SuperModeler-macOS-unsigned
+          path: |
+            ${{ env.ARTEFACTS }}/AU
+            ${{ env.ARTEFACTS }}/VST3
+            ${{ env.ARTEFACTS }}/Standalone
+          retention-days: 14
