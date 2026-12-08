@@ -53,9 +53,50 @@ public:
         return params.gridG * std::pow(s, params.gridXi) + params.gridI0;
     }
 
+    struct PlateEval
+    {
+        double current = 0.0, dVgk = 0.0, dVpk = 0.0;
+    };
+
+    /** Plate current and its partial derivatives, sharing the transcendental work. */
+    PlateEval plateCurrentWithDerivatives(double vgk, double vpk) const noexcept
+    {
+        if (vpk <= 0.0)
+            return {};
+        const double s = std::sqrt(params.kvb + vpk * vpk);
+        const double x = params.kp * (1.0 / params.mu + vgk / s);
+        const double sp = softplus(x);
+        const double sig = sigmoid(x);
+        const double e1 = (vpk / params.kp) * sp;
+        if (e1 <= 0.0)
+            return {};
+        const double ip = std::pow(e1, params.ex) / params.kg1;
+        const double dIpdE1 = params.ex * ip / e1;
+        const double dE1dVgk = vpk * sig / s;
+        const double dE1dVpk = sp / params.kp - vpk * vpk * vgk * sig / (s * s * s);
+        return {ip, dIpdE1 * dE1dVgk, dIpdE1 * dE1dVpk};
+    }
+
+    struct GridEval
+    {
+        double current = 0.0, dVgk = 0.0;
+    };
+
+    GridEval gridCurrentWithDerivative(double vgk) const noexcept
+    {
+        const double cx = params.gridC * vgk;
+        const double s = softplus(cx) / params.gridC;
+        const double sPow = std::pow(s, params.gridXi);
+        const double ig = params.gridG * sPow + params.gridI0;
+        const double d = s > 0.0 ? params.gridG * params.gridXi * sPow / s * sigmoid(cx) : 0.0;
+        return {ig, d};
+    }
+
     const TriodeParams& getParams() const noexcept { return params; }
 
 private:
+    static double sigmoid(double x) noexcept { return 1.0 / (1.0 + std::exp(-x)); }
+
     /** log(1 + e^x) without overflow. */
     static double softplus(double x) noexcept
     {

@@ -47,6 +47,28 @@ TEST_CASE("Koren 12AX7 plate current is in the expected range")
     REQUIRE(t.plateCurrent(0.0, -5.0) == 0.0);
 }
 
+TEST_CASE("Analytic triode derivatives match finite differences")
+{
+    const sm::amp::Triode t;
+    constexpr double h = 1e-6;
+    for (double vgk : {-6.0, -2.0, -0.5, 0.0, 0.4})
+    {
+        for (double vpk : {20.0, 120.0, 250.0})
+        {
+            const auto p = t.plateCurrentWithDerivatives(vgk, vpk);
+            REQUIRE_THAT(p.current, WithinAbs(t.plateCurrent(vgk, vpk), 1e-15));
+            const double dg = (t.plateCurrent(vgk + h, vpk) - t.plateCurrent(vgk - h, vpk)) / (2 * h);
+            const double dp = (t.plateCurrent(vgk, vpk + h) - t.plateCurrent(vgk, vpk - h)) / (2 * h);
+            REQUIRE_THAT(p.dVgk, WithinAbs(dg, 1e-9 + 1e-5 * std::abs(dg)));
+            REQUIRE_THAT(p.dVpk, WithinAbs(dp, 1e-9 + 1e-5 * std::abs(dp)));
+        }
+        const auto g = t.gridCurrentWithDerivative(vgk);
+        const double dgg = (t.gridCurrent(vgk + h) - t.gridCurrent(vgk - h)) / (2 * h);
+        REQUIRE_THAT(g.current, WithinAbs(t.gridCurrent(vgk), 1e-15));
+        REQUIRE_THAT(g.dVgk, WithinAbs(dgg, 1e-9 + 1e-5 * std::abs(dgg)));
+    }
+}
+
 TEST_CASE("Triode stage sits at a sensible DC operating point")
 {
     sm::amp::TriodeStage stage;

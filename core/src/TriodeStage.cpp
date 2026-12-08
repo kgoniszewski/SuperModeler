@@ -74,14 +74,10 @@ bool TriodeStage::solve(double vin, double gk, double jk, double gc, double jc, 
         const double vgk = v.grid - v.cathode;
         const double vpk = v.plate - v.cathode;
 
-        const double ip = triode.plateCurrent(vgk, vpk);
-        const double ig = triode.gridCurrent(vgk);
-
-        // Partial derivatives by central differences.
-        constexpr double h = 1e-6;
-        const double dipdg = (triode.plateCurrent(vgk + h, vpk) - triode.plateCurrent(vgk - h, vpk)) / (2 * h);
-        const double dipdp = (triode.plateCurrent(vgk, vpk + h) - triode.plateCurrent(vgk, vpk - h)) / (2 * h);
-        const double digdg = (triode.gridCurrent(vgk + h) - triode.gridCurrent(vgk - h)) / (2 * h);
+        const auto plate = triode.plateCurrentWithDerivatives(vgk, vpk);
+        const auto gridI = triode.gridCurrentWithDerivative(vgk);
+        const double ip = plate.current, dipdg = plate.dVgk, dipdp = plate.dVpk;
+        const double ig = gridI.current, digdg = gridI.dVgk;
 
         // KCL residuals: grid, plate, cathode (currents leaving each node are negative).
         const double f[3] = {
