@@ -9,7 +9,9 @@ namespace sm::amp
 namespace
 {
 constexpr int maxIterations = 50;
-constexpr double tolerance = 1e-9; // volts
+// Newton converges quadratically, so once a step is below 1e-4 V the remaining error is orders of
+// magnitude smaller; renders differ from a 1e-9 V tolerance by about -180 dB.
+constexpr double tolerance = 1e-4; // volts
 
 /** Solves a 3x3 system in place (Cramer's rule is enough at this size). Returns false if singular. */
 bool solve3(const double a[3][3], const double b[3], double x[3]) noexcept
@@ -51,6 +53,7 @@ void TriodeStage::prepare(double sampleRate, const TriodeStageParams& params)
 void TriodeStage::reset() noexcept
 {
     state = quiescent;
+    previous = quiescent;
     supply = p.supplyVoltage;
     ckV = quiescent.cathode;
     ckI = 0.0;
@@ -122,10 +125,18 @@ double TriodeStage::processSample(double vin) noexcept
     const double gc = 2.0 * p.couplingCapacitor / t;
     const double jc = gc * ccV + ccI;
 
-    OperatingPoint v = state; // previous sample is a good initial guess
+    // Initial guess: linear extrapolation from the last two samples (one Newton step saved on
+    // smooth signals); fall back to the last sample if that fails.
+    OperatingPoint v{2.0 * state.grid - previous.grid, 2.0 * state.plate - previous.plate,
+                     2.0 * state.cathode - previous.cathode};
     if (!solve(vin, gk, jk, gc, jc, v))
-        v = state; // keep the last valid state rather than emit garbage
+    {
+        v = state;
+        if (!solve(vin, gk, jk, gc, jc, v))
+            v = state; // keep the last valid state rather than emit garbage
+    }
 
+    previous = state;
     state = v;
 
     // Update companion histories.

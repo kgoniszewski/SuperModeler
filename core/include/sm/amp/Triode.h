@@ -65,12 +65,12 @@ public:
             return {};
         const double s = std::sqrt(params.kvb + vpk * vpk);
         const double x = params.kp * (1.0 / params.mu + vgk / s);
-        const double sp = softplus(x);
-        const double sig = sigmoid(x);
+        double sp = 0.0, sig = 0.0;
+        softplusAndSigmoid(x, sp, sig);
         const double e1 = (vpk / params.kp) * sp;
         if (e1 <= 0.0)
             return {};
-        const double ip = std::pow(e1, params.ex) / params.kg1;
+        const double ip = std::exp(params.ex * std::log(e1)) / params.kg1;
         const double dIpdE1 = params.ex * ip / e1;
         const double dE1dVgk = vpk * sig / s;
         const double dE1dVpk = sp / params.kp - vpk * vpk * vgk * sig / (s * s * s);
@@ -85,10 +85,14 @@ public:
     GridEval gridCurrentWithDerivative(double vgk) const noexcept
     {
         const double cx = params.gridC * vgk;
-        const double s = softplus(cx) / params.gridC;
-        const double sPow = std::pow(s, params.gridXi);
+        double sp = 0.0, sig = 0.0;
+        softplusAndSigmoid(cx, sp, sig);
+        if (sp <= 0.0)
+            return {params.gridI0, 0.0};
+        const double s = sp / params.gridC;
+        const double sPow = std::exp(params.gridXi * std::log(s));
         const double ig = params.gridG * sPow + params.gridI0;
-        const double d = s > 0.0 ? params.gridG * params.gridXi * sPow / s * sigmoid(cx) : 0.0;
+        const double d = params.gridG * params.gridXi * sPow / s * sig;
         return {ig, d};
     }
 
@@ -96,6 +100,20 @@ public:
 
 private:
     static double sigmoid(double x) noexcept { return 1.0 / (1.0 + std::exp(-x)); }
+
+    /** softplus(x) and its derivative sigmoid(x) from a single exponential. */
+    static void softplusAndSigmoid(double x, double& softplusOut, double& sigmoidOut) noexcept
+    {
+        if (x > 30.0)
+        {
+            softplusOut = x;
+            sigmoidOut = 1.0;
+            return;
+        }
+        const double e = std::exp(x);
+        softplusOut = std::log1p(e);
+        sigmoidOut = e / (1.0 + e);
+    }
 
     /** log(1 + e^x) without overflow. */
     static double softplus(double x) noexcept
