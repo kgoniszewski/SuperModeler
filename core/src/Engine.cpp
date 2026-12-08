@@ -23,6 +23,7 @@ void Engine::prepare(const ProcessSpec& newSpec)
     gate.prepare(spec.sampleRate);
     oversampler.prepare(oversamplingStages, spec.maxBlockSize);
     amp.prepare(spec.sampleRate * oversampler.getFactor());
+    cabinet.prepare(spec.sampleRate);
 
     currentControls = {controls.volume.load(), controls.treble.load(), controls.middle.load(), controls.bass.load(),
                        controls.presence.load()};
@@ -37,6 +38,7 @@ void Engine::reset() noexcept
     gate.reset();
     oversampler.reset();
     amp.reset();
+    cabinet.reset();
 }
 
 int Engine::getLatencySamples() const noexcept
@@ -87,6 +89,8 @@ void Engine::processChunk(float* mono, int numSamples) noexcept
             up[i] = static_cast<float>(amp.processSample(up[i]));
         oversampler.downsample(up, mono, numSamples);
     }
+
+    cabinet.process(mono, numSamples);
 
     for (int i = 0; i < numSamples; ++i)
         mono[i] *= outputGain.next();

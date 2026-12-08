@@ -26,10 +26,11 @@ struct StereoBuffer
     std::array<float*, 2> pointers{};
 };
 
-/** Gain-path tests run with the amp bypassed and unity output. */
+/** Gain-path tests run with the amp and cab bypassed and unity output. */
 void prepare(sm::Engine& engine, int blockSize = 256)
 {
     engine.setAmpBypassed(true);
+    engine.setCabEnabled(false);
     engine.setOutputGainDb(0.0f);
     engine.prepare({48000.0, blockSize, 2});
 }

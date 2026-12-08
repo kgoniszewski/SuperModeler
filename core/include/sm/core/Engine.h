@@ -4,6 +4,7 @@
 #include "sm/amp/TweedAmp.h"
 #include "sm/core/AudioTypes.h"
 #include "sm/core/SmoothedValue.h"
+#include "sm/dsp/Cabinet.h"
 #include "sm/dsp/NoiseGate.h"
 #include "sm/dsp/Oversampler.h"
 
@@ -15,7 +16,7 @@ namespace sm
 /**
  * Top-level signal-chain engine shared by the standalone app and every plug-in format.
  *
- * Milestone M1: input gain -> noise gate -> [4x oversampled] US Tweed Bass amp -> output gain.
+ * Milestone M1: input gain -> noise gate -> [4x oversampled] US Tweed Bass amp -> cabinet IR -> output gain.
  * The chain is mono (guitar); the result is copied to every output channel.
  * The block graph arrives in M2. Parameter setters may be called from any thread.
  */
@@ -44,6 +45,11 @@ public:
     void setAmpBypassed(bool bypassed) noexcept { ampBypassed.store(bypassed, std::memory_order_relaxed); }
     AmpControls& ampControls() noexcept { return controls; }
 
+    void setCabEnabled(bool on) noexcept { cabinet.setEnabled(on); }
+    /** The cabinet block; its IR loaders must be called from a non-audio thread. */
+    dsp::Cabinet& getCabinet() noexcept { return cabinet; }
+    const dsp::Cabinet& getCabinet() const noexcept { return cabinet; }
+
     /** Latency added by oversampling, in samples at the host rate. */
     int getLatencySamples() const noexcept;
 
@@ -68,6 +74,7 @@ private:
     dsp::NoiseGate gate;
     dsp::Oversampler oversampler;
     amp::TweedAmp amp;
+    dsp::Cabinet cabinet;
     amp::TweedAmp::Controls currentControls;
 };
 

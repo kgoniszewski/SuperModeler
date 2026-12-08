@@ -11,10 +11,13 @@
 //   --oversample N         number of 2x stages around the model (0-3), default 2 (= 4x)
 //   --output-volts V       model output volts that map to 0 dBFS, default 50
 //   --normalize            scale the result so its peak is -1 dBFS (overrides --output-volts)
+//   --ir FILE              cabinet impulse response (WAV) after the amp; default: the built-in cab
+//   --no-cab               skip the cabinet
 #include "WavFile.h"
 
 #include "sm/amp/TriodeStage.h"
 #include "sm/amp/TweedAmp.h"
+#include "sm/dsp/Cabinet.h"
 #include "sm/dsp/NoiseGate.h"
 #include "sm/dsp/Oversampler.h"
 
@@ -38,13 +41,16 @@ struct Options
     double outputVolts = 50.0;
     int oversampleStages = 2;
     bool normalize = false;
+    bool cab = true;
+    std::string irFile;
 };
 
 [[noreturn]] void usage()
 {
     std::fprintf(stderr, "usage: sm_render <in.wav | sine:HZ> <out.wav> [--model tweed|stage] [--input-volts V]\n"
                          "                 [--volume K] [--treble K] [--middle K] [--bass K] [--presence K]\n"
-                         "                 [--gate DB] [--oversample N] [--output-volts V] [--normalize]\n");
+                         "                 [--gate DB] [--oversample N] [--output-volts V] [--normalize]\n"
+                         "                 [--ir FILE | --no-cab]\n");
     std::exit(2);
 }
 
@@ -85,6 +91,10 @@ Options parse(int argc, char** argv)
             o.gateDb = std::stod(next());
         else if (a == "--normalize")
             o.normalize = true;
+        else if (a == "--ir")
+            o.irFile = next();
+        else if (a == "--no-cab")
+            o.cab = false;
         else
             usage();
     }
@@ -139,6 +149,15 @@ int main(int argc, char** argv)
         const bool tweed = opt.model == "tweed";
         const double outputVolts = tweed ? 1.0 : opt.outputVolts; // the amp output is already normalised
 
+        sm::dsp::Cabinet cab;
+        cab.prepare(in.sampleRate);
+        cab.setEnabled(opt.cab);
+        if (!opt.irFile.empty())
+        {
+            const auto ir = sm::tools::readWav(opt.irFile);
+            cab.loadUserImpulse(ir.channels.at(0), ir.sampleRate, opt.irFile);
+        }
+
         // Pad with the oversampler latency so the tail is not cut off, then drop it at the start.
         const auto latency = static_cast<size_t>(std::ceil(os.getLatencyInSamples()));
         const size_t total = mono.size() + latency;
@@ -157,6 +176,7 @@ int main(int argc, char** argv)
             for (int i = 0; i < block * os.getFactor(); ++i)
                 up[i] = static_cast<float>(tweed ? amp.processSample(up[i]) : stage.processSample(up[i]));
             os.downsample(up, out.data() + pos, block);
+            cab.process(out.data() + pos, block);
         }
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 
@@ -176,7 +196,8 @@ int main(int argc, char** argv)
 
         const double audioSeconds = static_cast<double>(result.numFrames()) / in.sampleRate;
         std::printf("%s -> %s\n", opt.input.c_str(), opt.output.c_str());
-        std::printf("  %.2f s of audio at %.0f Hz, %dx oversampling\n", audioSeconds, in.sampleRate, os.getFactor());
+        std::printf("  %.2f s of audio at %.0f Hz, %dx oversampling, cab: %s\n", audioSeconds, in.sampleRate,
+                    os.getFactor(), opt.cab ? cab.getImpulseName().c_str() : "off");
         std::printf("  model peak output %.3f %s, written peak %.2f dBFS\n", peak, tweed ? "(full power = 1)" : "V",
                     20.0 * std::log10(peak * scale));
         std::printf("  processing time %.3f s (%.1fx faster than real time, %.2f%% of one core)\n", seconds,

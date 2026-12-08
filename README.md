@@ -8,7 +8,8 @@ Amps are modelled as circuits (wave digital filters and grey-box models of tube 
 power amps and power supplies) and cabs with impulse responses. **No neural networks or captures.**
 
 > Status: milestone **M1** in progress. The plug-in runs one amp model (US Tweed Bass) with a noise
-> gate; no cabinet yet, so use an IR loader after it for now.
+> gate and a cabinet: a built-in synthetic 4x10 open-back IR, or any WAV/AIFF/FLAC IR you load
+> ("Load IR..."). A loaded IR is saved inside the project, so it does not need the file afterwards.
 
 ## Requirements
 
