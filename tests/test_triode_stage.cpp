@@ -56,7 +56,9 @@ TEST_CASE("Analytic triode derivatives match finite differences")
         for (double vpk : {20.0, 120.0, 250.0})
         {
             const auto p = t.plateCurrentWithDerivatives(vgk, vpk);
-            REQUIRE_THAT(p.current, WithinAbs(t.plateCurrent(vgk, vpk), 1e-15));
+            // The fast paths use lookup tables: equal to the direct formula to ~1e-9 relative.
+            const double ip = t.plateCurrent(vgk, vpk);
+            REQUIRE_THAT(p.current, WithinAbs(ip, 1e-15 + 1e-8 * ip));
             const double dg = (t.plateCurrent(vgk + h, vpk) - t.plateCurrent(vgk - h, vpk)) / (2 * h);
             const double dp = (t.plateCurrent(vgk, vpk + h) - t.plateCurrent(vgk, vpk - h)) / (2 * h);
             REQUIRE_THAT(p.dVgk, WithinAbs(dg, 1e-9 + 1e-5 * std::abs(dg)));
@@ -64,9 +66,31 @@ TEST_CASE("Analytic triode derivatives match finite differences")
         }
         const auto g = t.gridCurrentWithDerivative(vgk);
         const double dgg = (t.gridCurrent(vgk + h) - t.gridCurrent(vgk - h)) / (2 * h);
-        REQUIRE_THAT(g.current, WithinAbs(t.gridCurrent(vgk), 1e-15));
+        const double ig = t.gridCurrent(vgk);
+        REQUIRE_THAT(g.current, WithinAbs(ig, 1e-15 + 1e-8 * ig));
         REQUIRE_THAT(g.dVgk, WithinAbs(dgg, 1e-9 + 1e-5 * std::abs(dgg)));
     }
+}
+
+TEST_CASE("Triode lookup tables match the direct formulas across the whole range")
+{
+    const sm::amp::Triode t;
+    double worstGrid = 0.0, worstPlate = 0.0;
+    for (double vgk = -8.0; vgk < 62.0; vgk += 0.000731)
+    {
+        const double exact = t.exactGridCurrentWithDerivative(vgk).current;
+        const double fast = t.gridCurrentWithDerivative(vgk).current;
+        worstGrid = std::max(worstGrid, std::abs(fast - exact) / (exact + 1e-12));
+    }
+    for (double vgk = -10.0; vgk < 2.0; vgk += 0.0137)
+        for (double vpk = 5.0; vpk < 450.0; vpk += 3.1)
+        {
+            const double exact = t.plateCurrent(vgk, vpk);
+            const double fast = t.plateCurrentWithDerivatives(vgk, vpk).current;
+            worstPlate = std::max(worstPlate, std::abs(fast - exact) / (exact + 1e-9));
+        }
+    REQUIRE(worstGrid < 1e-5); // worst case is a ~1e-13 A error on the knee of the soft diode
+    REQUIRE(worstPlate < 1e-6);
 }
 
 TEST_CASE("Triode stage sits at a sensible DC operating point")

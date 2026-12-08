@@ -61,7 +61,7 @@ private:
     double fs = 48000.0;
     double supply = 330.0;
 
-    OperatingPoint quiescent, state;
+    OperatingPoint quiescent, state, previous;
 
     // Capacitor companion states: voltage and current from the previous sample.
     double ckV = 0.0, ckI = 0.0;

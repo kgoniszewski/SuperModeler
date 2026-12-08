@@ -28,6 +28,13 @@ void PowerAmp::prepare(double sampleRate, const PowerAmpParams& params)
     p = params;
 
     // Push-pull difference at full positive drive (grid at 0 V on one side, cut off on the other).
+    // Grid swing: phase inverter +-swing around -bias, with margin.
+    const double lo = -p.biasVolts - p.phaseInverterSwing - 10.0, hi = -p.biasVolts + p.phaseInverterSwing + 10.0;
+    tubeTable.build(lo, hi, 1.0 / 32.0, [this](double g) {
+        constexpr double d = 1e-4;
+        return dsp::HermiteTable::Result{tubeCurrentExact(g),
+                                         (tubeCurrentExact(g + d) - tubeCurrentExact(g - d)) / (2.0 * d)};
+    });
     fullScale = tubeCurrent(0.0) - tubeCurrent(-2.0 * p.biasVolts);
 
     presenceCoeff = std::exp(-2.0 * std::numbers::pi * p.presenceCornerHz / fs);

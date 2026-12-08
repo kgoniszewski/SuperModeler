@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "sm/dsp/HermiteTable.h"
+
 #include <cmath>
 
 namespace sm::amp
@@ -47,12 +49,20 @@ public:
     double getSupplyRatio() const noexcept { return supplyRatio; }
 
 private:
+    /** Output tube current for a grid voltage; table lookup over the working range. */
     double tubeCurrent(double grid) const noexcept
+    {
+        return tubeTable.contains(grid) ? tubeTable(grid).value : tubeCurrentExact(grid);
+    }
+
+    double tubeCurrentExact(double grid) const noexcept
     {
         const double x = (grid + p.cutoffVolts) / p.kneeVolts;
         const double sp = x > 30.0 ? x : std::log1p(std::exp(x));
         return std::pow(p.kneeVolts * sp, 1.5);
     }
+
+    dsp::HermiteTable tubeTable;
 
     struct Biquad
     {

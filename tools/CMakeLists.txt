@@ -11,3 +11,6 @@ target_link_libraries(sm_render PRIVATE sm_core sm_tools_common)
 
 add_executable(sm_tonestack_probe tonestack_probe.cpp)
 target_link_libraries(sm_tonestack_probe PRIVATE sm_core)
+
+add_executable(sm_bench bench.cpp)
+target_link_libraries(sm_bench PRIVATE sm_core)
