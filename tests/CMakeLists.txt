@@ -16,3 +16,9 @@ include(${catch2_SOURCE_DIR}/extras/Catch.cmake)
 # PRE_TEST: list the tests when ctest runs, not as a post-build step, so a test binary that
 # macOS refuses to start can't fail the whole build.
 catch_discover_tests(sm_core_tests DISCOVERY_MODE PRE_TEST)
+
+if(SM_BUILD_TOOLS)
+    add_executable(sm_tools_tests test_wav.cpp)
+    target_link_libraries(sm_tools_tests PRIVATE sm_tools_common Catch2::Catch2WithMain)
+    catch_discover_tests(sm_tools_tests DISCOVERY_MODE PRE_TEST)
+endif()
