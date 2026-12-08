@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "sm/dsp/HermiteTable.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -34,7 +36,7 @@ struct TriodeParams
 class Triode
 {
 public:
-    explicit Triode(const TriodeParams& p = TriodeParams::ecc83()) : params(p) {}
+    explicit Triode(const TriodeParams& p = TriodeParams::ecc83()) : params(p) { buildGridTable(); }
 
     /** Plate current in amperes for grid-cathode and plate-cathode voltages. */
     double plateCurrent(double vgk, double vpk) const noexcept
@@ -66,7 +68,7 @@ public:
         const double s = std::sqrt(params.kvb + vpk * vpk);
         const double x = params.kp * (1.0 / params.mu + vgk / s);
         double sp = 0.0, sig = 0.0;
-        softplusAndSigmoid(x, sp, sig);
+        fastSoftplusAndSigmoid(x, sp, sig);
         const double e1 = (vpk / params.kp) * sp;
         if (e1 <= 0.0)
             return {};
@@ -83,6 +85,19 @@ public:
     };
 
     GridEval gridCurrentWithDerivative(double vgk) const noexcept
+    {
+        if (gridTable.contains(vgk))
+        {
+            const auto r = gridTable(vgk);
+            return {r.value, r.derivative};
+        }
+        if (vgk < gridTable.minX())
+            return {params.gridI0, 0.0}; // far below cutoff: the soft diode carries nothing
+        return exactGridCurrentWithDerivative(vgk);
+    }
+
+    /** Direct evaluation, used to build the table and above its range. */
+    GridEval exactGridCurrentWithDerivative(double vgk) const noexcept
     {
         const double cx = params.gridC * vgk;
         double sp = 0.0, sig = 0.0;
@@ -115,6 +130,37 @@ private:
         sigmoidOut = e / (1.0 + e);
     }
 
+    /** Table-accelerated softplusAndSigmoid; exact outside the table range. */
+    static void fastSoftplusAndSigmoid(double x, double& softplusOut, double& sigmoidOut) noexcept
+    {
+        static const dsp::HermiteTable table = [] {
+            dsp::HermiteTable t;
+            t.build(-40.0, 40.0, 1.0 / 64.0, [](double v) {
+                double sp = 0.0, sig = 0.0;
+                softplusAndSigmoid(v, sp, sig);
+                return dsp::HermiteTable::Result{sp, sig};
+            });
+            return t;
+        }();
+        if (!table.contains(x))
+        {
+            softplusAndSigmoid(x, softplusOut, sigmoidOut);
+            return;
+        }
+        const auto r = table(x);
+        softplusOut = r.value;
+        sigmoidOut = r.derivative;
+    }
+
+    void buildGridTable()
+    {
+        // Grid current matters from a few volts below the cathode up to large overdrive.
+        gridTable.build(-6.0, 60.0, 1.0 / 128.0, [this](double v) {
+            const auto g = exactGridCurrentWithDerivative(v);
+            return dsp::HermiteTable::Result{g.current, g.dVgk};
+        });
+    }
+
     /** log(1 + e^x) without overflow. */
     static double softplus(double x) noexcept
     {
@@ -122,6 +168,7 @@ private:
     }
 
     TriodeParams params;
+    dsp::HermiteTable gridTable;
 };
 
 } // namespace sm::amp

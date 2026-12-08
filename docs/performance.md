@@ -1,0 +1,52 @@
+# CPU cost
+
+`sm_bench` measures the whole M1 chain and each of its parts on a synthetic guitar signal, as a
+percentage of one core in real time (48 kHz, 4x oversampling, so the amp runs at 192 kHz). CI runs
+it on Linux and on the Apple Silicon runner and writes the numbers to the job summary.
+
+```
+cmake --build build --config Release --target sm_bench
+./build/tools/Release/sm_bench            # Xcode; ./build/tools/sm_bench with Make/Ninja
+./build/tools/Release/sm_bench --block 32 # smaller host buffer
+```
+
+## M1 results (US Tweed Bass + built-in cab)
+
+x86 container (Xeon 2.3 GHz), block 128:
+
+| Part | Start of M1e | Solver tuning | + lookup tables |
+| --- | --- | --- | --- |
+| Whole chain | 21.4 % | 15.4 % | 12.3 % |
+| Oversampler up + down | 1.8 % | 1.9 % | 1.9 % |
+| Triode V1 | 7.3 % | 4.5 % | 3.3 % |
+| Triode V2 | 7.8 % | 4.7 % | 3.5 % |
+| Tone stack | 0.5 % | 0.5 % | 0.6 % |
+| Power amp | 3.2 % | 3.2 % | 1.8 % |
+| Cabinet IR | 0.9 % | 0.9 % | 0.9 % |
+
+GitHub's virtual Apple M1 runner after solver tuning: 19–22 % for the whole chain. Shared virtual
+runners are slower than a real Mac, so treat their numbers as an upper bound.
+
+## What was done
+
+1. **Solver tuning.** Newton starts from a linear extrapolation of the last two samples, the step
+   tolerance is 1e-4 V instead of 1e-9 V, and softplus and its derivative share one exponential.
+   Iterations went from 3.0–3.4 to 2.0–2.2 per sample.
+2. **Lookup tables** (`sm::dsp::HermiteTable`): cubic Hermite interpolation of stored values and
+   exact derivatives, so the interpolant is smooth and Newton still converges quadratically. Used
+   for softplus/sigmoid in the plate current, for the triode grid current and for the power tube
+   current. Outside a table's range the direct formula is used.
+
+Every step is checked three ways: unit tests (the tables agree with the formulas to better than 1e-6
+relative), the ngspice comparison (unchanged, 0.011–0.128 % RMS error), and renders of a DI at
+clean, crunch and drive settings, which differ from the original solver by −173 to −186 dB.
+
+## Decision: circuit solver or tables?
+
+We keep the nodal circuit solver and speed up only its static nonlinear functions with tables.
+Tabulating a whole stage (a 2D/3D table of the solved circuit) would lose the per-sample supply sag
+and the exact capacitor dynamics, and costs memory per amp, for a gain we don't need now.
+
+Budget for one amp with its cab: at most 10 % of one core on an M1 at 48 kHz. Remaining options if
+a later amp needs it: tabulate the plate-current power law, run the cathode-bypass stages at 2x
+instead of 4x, or vectorise across the stereo or dual-amp paths.
