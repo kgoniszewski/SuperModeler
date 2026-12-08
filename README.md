@@ -35,6 +35,18 @@ The DSP core and its tests also build on Linux without JUCE:
 cmake -S . -B build -DSM_BUILD_PLUGIN=OFF && cmake --build build && ctest --test-dir build
 ```
 
+## Offline rendering
+
+`sm_render` runs a WAV file (or a generated sine) through a model and prints the CPU cost:
+
+```sh
+cmake --build build --target sm_render
+./build/tools/sm_render guitar_di.wav out.wav --input-volts 1.0 --normalize
+./build/tools/sm_render sine:440 out.wav --oversample 2
+```
+
+Input WAVs may be PCM 16/24/32-bit or float; stereo is mixed to mono. Output is 32-bit float.
+
 ## Layout
 
 | Path | What it is |
@@ -42,6 +54,7 @@ cmake -S . -B build -DSM_BUILD_PLUGIN=OFF && cmake --build build && ctest --test
 | `core/` | DSP core in plain C++20, no JUCE dependency. Everything audible lives here. |
 | `plugin/` | Thin JUCE shell: formats, parameters, state, UI. |
 | `tests/` | Catch2 unit tests for the core. |
+| `tools/` | Developer tools: `sm_render`, SPICE comparison scripts. |
 | `docs/` | Design notes. |
 
 ## Licence
