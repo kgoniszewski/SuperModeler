@@ -14,7 +14,7 @@ jobs:
     name: DSP core tests (Linux)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Configure
         run: cmake -S . -B build -DSM_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -28,10 +28,10 @@ jobs:
     env:
       ARTEFACTS: build/plugin/SuperModeler_artefacts/Release
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Cache fetched dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/_deps
           key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'tests/CMakeLists.txt') }}
@@ -67,7 +67,7 @@ jobs:
             --timeout-ms 300000 "$ARTEFACTS/VST3/SuperModeler.vst3"
 
       - name: Upload build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: SuperModeler-macOS-unsigned
           path: |
