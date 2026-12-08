@@ -1,5 +1,7 @@
 add_library(sm_core STATIC
-    src/Engine.cpp)
+    src/Engine.cpp
+    src/Oversampler.cpp
+    src/TriodeStage.cpp)
 
 target_include_directories(sm_core PUBLIC include)
 target_compile_features(sm_core PUBLIC cxx_std_20)

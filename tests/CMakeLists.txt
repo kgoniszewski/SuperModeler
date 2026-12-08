@@ -6,7 +6,9 @@ FetchContent_MakeAvailable(Catch2)
 
 add_executable(sm_core_tests
     test_smoothed_value.cpp
-    test_engine.cpp)
+    test_engine.cpp
+    test_dsp.cpp
+    test_triode_stage.cpp)
 
 target_link_libraries(sm_core_tests PRIVATE sm_core Catch2::Catch2WithMain)
 
