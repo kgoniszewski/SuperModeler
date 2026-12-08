@@ -25,6 +25,8 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q ngspice python3-numpy
       - name: Compare triode stage with ngspice
         run: python3 tools/spice/compare_triode_stage.py build/tools/sm_stage_probe
+      - name: Compare tone stack with ngspice
+        run: python3 tools/spice/compare_tone_stack.py build/tools/sm_tonestack_probe
 
   macos:
     name: Plug-ins and app (macOS, Apple Silicon)

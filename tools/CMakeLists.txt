@@ -8,3 +8,6 @@ target_link_libraries(sm_stage_probe PRIVATE sm_core)
 
 add_executable(sm_render render.cpp)
 target_link_libraries(sm_render PRIVATE sm_core sm_tools_common)
+
+add_executable(sm_tonestack_probe tonestack_probe.cpp)
+target_link_libraries(sm_tonestack_probe PRIVATE sm_core)

@@ -25,4 +25,15 @@ cmake --build build --target sm_stage_probe
 python3 tools/spice/compare_triode_stage.py build/tools/sm_stage_probe --plot stage.png
 ```
 
-Needs `ngspice` and `numpy` (`matplotlib` for `--plot`). CI runs the comparison on every push.
+## FMV tone stack (`sm::amp::ToneStack`)
+
+Impulse response of the model at 192 kHz against an ngspice AC analysis, 30 Hz to 8 kHz, at six knob
+settings. Largest deviation: 0.007 dB.
+
+![ToneStack vs ngspice](tone_stack_ngspice.png)
+
+```sh
+python3 tools/spice/compare_tone_stack.py build/tools/sm_tonestack_probe --plot ts.png
+```
+
+Needs `ngspice` and `numpy` (`matplotlib` for `--plot`). CI runs both comparisons on every push.

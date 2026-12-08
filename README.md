@@ -7,8 +7,8 @@ delay, reverb, EQ).
 Amps are modelled as circuits (wave digital filters and grey-box models of tube stages, tone stacks,
 power amps and power supplies) and cabs with impulse responses. **No neural networks or captures.**
 
-> Status: milestone **M0** — project skeleton. The plug-in is a clean passthrough with input and
-> output gain.
+> Status: milestone **M1** in progress. The plug-in runs one amp model (US Tweed Bass) with a noise
+> gate; no cabinet yet, so use an IR loader after it for now.
 
 ## Requirements
 
@@ -42,7 +42,8 @@ cmake -S . -B build -DSM_BUILD_PLUGIN=OFF && cmake --build build && ctest --test
 ```sh
 cmake --build build --target sm_render
 ./build/tools/sm_render guitar_di.wav out.wav --input-volts 1.0 --normalize
-./build/tools/sm_render sine:440 out.wav --oversample 2
+./build/tools/sm_render sine:440 out.wav --volume 0.5 --treble 0.6
+python3 tools/make_test_di.py di.wav   # synthetic dry guitar for quick listening tests
 ```
 
 Input WAVs may be PCM 16/24/32-bit or float; stereo is mixed to mono. Output is 32-bit float.

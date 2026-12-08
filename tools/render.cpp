@@ -4,7 +4,9 @@
 //   sm_render <in.wav | sine:HZ> <out.wav> [options]
 //
 // Options:
-//   --model stage          model to run (M1b: one 12AX7 gain stage)
+//   --model tweed|stage    model to run: the US Tweed Bass amp (default) or one 12AX7 stage
+//   --volume/--treble/--middle/--bass/--presence K   amp knobs 0..1
+//   --gate DB              noise gate threshold in dBFS (default off)
 //   --input-volts V        peak volts at the model input for a full-scale (0 dBFS) sample, default 0.5
 //   --oversample N         number of 2x stages around the model (0-3), default 2 (= 4x)
 //   --output-volts V       model output volts that map to 0 dBFS, default 50
@@ -12,6 +14,8 @@
 #include "WavFile.h"
 
 #include "sm/amp/TriodeStage.h"
+#include "sm/amp/TweedAmp.h"
+#include "sm/dsp/NoiseGate.h"
 #include "sm/dsp/Oversampler.h"
 
 #include <algorithm>
@@ -27,7 +31,9 @@ namespace
 {
 struct Options
 {
-    std::string input, output, model = "stage";
+    std::string input, output, model = "tweed";
+    sm::amp::TweedAmp::Controls knobs;
+    double gateDb = -120.0;
     double inputVolts = 0.5;
     double outputVolts = 50.0;
     int oversampleStages = 2;
@@ -36,8 +42,9 @@ struct Options
 
 [[noreturn]] void usage()
 {
-    std::fprintf(stderr, "usage: sm_render <in.wav | sine:HZ> <out.wav> [--model stage] [--input-volts V]\n"
-                         "                 [--oversample N] [--output-volts V] [--normalize]\n");
+    std::fprintf(stderr, "usage: sm_render <in.wav | sine:HZ> <out.wav> [--model tweed|stage] [--input-volts V]\n"
+                         "                 [--volume K] [--treble K] [--middle K] [--bass K] [--presence K]\n"
+                         "                 [--gate DB] [--oversample N] [--output-volts V] [--normalize]\n");
     std::exit(2);
 }
 
@@ -64,12 +71,24 @@ Options parse(int argc, char** argv)
             o.outputVolts = std::stod(next());
         else if (a == "--oversample")
             o.oversampleStages = std::stoi(next());
+        else if (a == "--volume")
+            o.knobs.volume = std::stod(next());
+        else if (a == "--treble")
+            o.knobs.treble = std::stod(next());
+        else if (a == "--middle")
+            o.knobs.middle = std::stod(next());
+        else if (a == "--bass")
+            o.knobs.bass = std::stod(next());
+        else if (a == "--presence")
+            o.knobs.presence = std::stod(next());
+        else if (a == "--gate")
+            o.gateDb = std::stod(next());
         else if (a == "--normalize")
             o.normalize = true;
         else
             usage();
     }
-    if (o.model != "stage" || o.oversampleStages < 0 || o.oversampleStages > 3)
+    if ((o.model != "stage" && o.model != "tweed") || o.oversampleStages < 0 || o.oversampleStages > 3)
         usage();
     return o;
 }
@@ -108,8 +127,17 @@ int main(int argc, char** argv)
         constexpr int block = 256;
         sm::dsp::Oversampler os;
         os.prepare(opt.oversampleStages, block);
+        const double fsOs = in.sampleRate * os.getFactor();
         sm::amp::TriodeStage stage;
-        stage.prepare(in.sampleRate * os.getFactor(), {});
+        stage.prepare(fsOs, {});
+        sm::amp::TweedAmp amp;
+        amp.prepare(fsOs);
+        amp.setControls(opt.knobs);
+        sm::dsp::NoiseGate gate;
+        gate.prepare(in.sampleRate);
+        gate.setThresholdDb(opt.gateDb);
+        const bool tweed = opt.model == "tweed";
+        const double outputVolts = tweed ? 1.0 : opt.outputVolts; // the amp output is already normalised
 
         // Pad with the oversampler latency so the tail is not cut off, then drop it at the start.
         const auto latency = static_cast<size_t>(std::ceil(os.getLatencyInSamples()));
@@ -123,11 +151,11 @@ int main(int argc, char** argv)
         {
             float x[block];
             for (int i = 0; i < block; ++i)
-                x[i] = static_cast<float>(mono[pos + i] * opt.inputVolts);
+                x[i] = static_cast<float>(gate.processSample(mono[pos + i]) * opt.inputVolts);
 
             float* up = os.upsample(x, block);
             for (int i = 0; i < block * os.getFactor(); ++i)
-                up[i] = static_cast<float>(stage.processSample(up[i]));
+                up[i] = static_cast<float>(tweed ? amp.processSample(up[i]) : stage.processSample(up[i]));
             os.downsample(up, out.data() + pos, block);
         }
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
@@ -140,7 +168,7 @@ int main(int argc, char** argv)
         float peak = 0.0f;
         for (float v : result.channels[0])
             peak = std::max(peak, std::abs(v));
-        const double scale = opt.normalize && peak > 0.0f ? 0.891 / peak : 1.0 / opt.outputVolts;
+        const double scale = opt.normalize && peak > 0.0f ? 0.891 / peak : 1.0 / outputVolts;
         for (float& v : result.channels[0])
             v = static_cast<float>(v * scale);
 
@@ -149,7 +177,8 @@ int main(int argc, char** argv)
         const double audioSeconds = static_cast<double>(result.numFrames()) / in.sampleRate;
         std::printf("%s -> %s\n", opt.input.c_str(), opt.output.c_str());
         std::printf("  %.2f s of audio at %.0f Hz, %dx oversampling\n", audioSeconds, in.sampleRate, os.getFactor());
-        std::printf("  model peak output %.2f V, written peak %.2f dBFS\n", peak, 20.0 * std::log10(peak * scale));
+        std::printf("  model peak output %.3f %s, written peak %.2f dBFS\n", peak, tweed ? "(full power = 1)" : "V",
+                    20.0 * std::log10(peak * scale));
         std::printf("  processing time %.3f s (%.1fx faster than real time, %.2f%% of one core)\n", seconds,
                     audioSeconds / seconds, 100.0 * seconds / audioSeconds);
     }

@@ -8,7 +8,8 @@ add_executable(sm_core_tests
     test_smoothed_value.cpp
     test_engine.cpp
     test_dsp.cpp
-    test_triode_stage.cpp)
+    test_triode_stage.cpp
+    test_amp.cpp)
 
 target_link_libraries(sm_core_tests PRIVATE sm_core Catch2::Catch2WithMain)
 

@@ -42,10 +42,13 @@ public:
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    void pushParameters() noexcept;
 
     sm::Engine engine;
     std::atomic<float>* inputGainDb = nullptr;
     std::atomic<float>* outputGainDb = nullptr;
+    std::atomic<float>* gateDb = nullptr;
+    std::atomic<float>*volume = nullptr, *treble = nullptr, *middle = nullptr, *bass = nullptr, *presence = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SuperModelerProcessor)
 };
