@@ -5,7 +5,10 @@ add_library(sm_core STATIC
     src/LinearCircuit.cpp
     src/ToneStack.cpp
     src/PowerAmp.cpp
-    src/TweedAmp.cpp)
+    src/TweedAmp.cpp
+    src/FFT.cpp
+    src/Convolver.cpp
+    src/Cabinet.cpp)
 
 target_include_directories(sm_core PUBLIC include)
 target_compile_features(sm_core PUBLIC cxx_std_20)

@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+#include <algorithm>
+#include <cstring>
 
 namespace ParamIDs
 {
@@ -11,6 +15,7 @@ const juce::ParameterID treble{"amp_treble", 1};
 const juce::ParameterID middle{"amp_middle", 1};
 const juce::ParameterID bass{"amp_bass", 1};
 const juce::ParameterID presence{"amp_presence", 1};
+const juce::ParameterID cab{"cab_enabled", 1};
 } // namespace ParamIDs
 
 SuperModelerProcessor::SuperModelerProcessor()
@@ -27,6 +32,7 @@ SuperModelerProcessor::SuperModelerProcessor()
     middle = parameters.getRawParameterValue(ParamIDs::middle.getParamID());
     bass = parameters.getRawParameterValue(ParamIDs::bass.getParamID());
     presence = parameters.getRawParameterValue(ParamIDs::presence.getParamID());
+    cabEnabled = parameters.getRawParameterValue(ParamIDs::cab.getParamID());
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout SuperModelerProcessor::createParameterLayout()
@@ -56,6 +62,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout SuperModelerProcessor::creat
     knob(ParamIDs::middle, "Middle", 5.0f);
     knob(ParamIDs::bass, "Bass", 5.0f);
     knob(ParamIDs::presence, "Presence", 5.0f);
+
+    layout.add(std::make_unique<juce::AudioParameterBool>(ParamIDs::cab, "Cab", true));
     return layout;
 }
 
@@ -82,6 +90,7 @@ void SuperModelerProcessor::pushParameters() noexcept
     c.middle.store(middle->load() * 0.1f);
     c.bass.store(bass->load() * 0.1f);
     c.presence.store(presence->load() * 0.1f);
+    engine.setCabEnabled(cabEnabled->load() >= 0.5f);
 }
 
 void SuperModelerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -113,21 +122,105 @@ void SuperModelerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
 
 juce::AudioProcessorEditor* SuperModelerProcessor::createEditor()
 {
-    // M0: generated editor. The signal-chain editor arrives in M2/M4.
-    return new juce::GenericAudioProcessorEditor(*this);
+    return new SuperModelerEditor(*this);
+}
+
+namespace
+{
+const juce::Identifier cabImpulseTag{"CabImpulse"};
+} // namespace
+
+juce::String SuperModelerProcessor::loadImpulseFile(const juce::File& file)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    if (reader == nullptr)
+        return "Not a readable audio file: " + file.getFileName();
+    if (reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
+        return "The file has no audio: " + file.getFileName();
+
+    // Read a little more than the cab keeps, so it can fade the cut; use the first channel.
+    const auto maxSamples = static_cast<juce::int64>(sm::dsp::Cabinet::maxImpulseSeconds * reader->sampleRate) * 2;
+    const int length = static_cast<int>(std::min(reader->lengthInSamples, maxSamples));
+    juce::AudioBuffer<float> buffer(static_cast<int>(reader->numChannels), length);
+    if (!reader->read(&buffer, 0, length, 0, true, true))
+        return "Could not read " + file.getFileName();
+
+    UserImpulse ir;
+    ir.samples.assign(buffer.getReadPointer(0), buffer.getReadPointer(0) + length);
+    ir.sampleRate = reader->sampleRate;
+    ir.name = file.getFileNameWithoutExtension();
+    applyUserImpulse(std::move(ir));
+    return {};
+}
+
+void SuperModelerProcessor::applyUserImpulse(UserImpulse ir)
+{
+    engine.getCabinet().loadUserImpulse(ir.samples, ir.sampleRate, ir.name.toStdString());
+    const juce::ScopedLock lock(impulseLock);
+    userImpulse = std::move(ir);
+}
+
+void SuperModelerProcessor::useBuiltInImpulse()
+{
+    engine.getCabinet().useBuiltIn();
+    const juce::ScopedLock lock(impulseLock);
+    userImpulse = {};
+}
+
+juce::String SuperModelerProcessor::getImpulseName() const
+{
+    return juce::String(engine.getCabinet().getImpulseName());
 }
 
 void SuperModelerProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    if (auto xml = parameters.copyState().createXml())
+    auto state = parameters.copyState();
+    {
+        // The IR travels with the project, so it reloads on another machine and inside the AUv3 sandbox.
+        const juce::ScopedLock lock(impulseLock);
+        if (!userImpulse.samples.empty())
+        {
+            juce::ValueTree cab(cabImpulseTag);
+            cab.setProperty("name", userImpulse.name, nullptr);
+            cab.setProperty("sampleRate", userImpulse.sampleRate, nullptr);
+            cab.setProperty("samples",
+                            juce::MemoryBlock(userImpulse.samples.data(), userImpulse.samples.size() * sizeof(float)),
+                            nullptr);
+            state.appendChild(cab, nullptr);
+        }
+    }
+    if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
 }
 
 void SuperModelerProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
-    if (auto xml = getXmlFromBinary(data, sizeInBytes))
-        if (xml->hasTagName(parameters.state.getType()))
-            parameters.replaceState(juce::ValueTree::fromXml(*xml));
+    auto xml = getXmlFromBinary(data, sizeInBytes);
+    if (xml == nullptr || !xml->hasTagName(parameters.state.getType()))
+        return;
+
+    auto state = juce::ValueTree::fromXml(*xml);
+    const auto cab = state.getChildWithName(cabImpulseTag);
+    state.removeChild(cab, nullptr);
+    parameters.replaceState(state);
+
+    const auto* block = cab.isValid() ? cab.getProperty("samples").getBinaryData() : nullptr;
+    const double rate = cab.getProperty("sampleRate", 0.0);
+    if (block != nullptr && block->getSize() >= sizeof(float) && rate > 0.0)
+    {
+        UserImpulse ir;
+        ir.samples.resize(block->getSize() / sizeof(float));
+        std::memcpy(ir.samples.data(), block->getData(), ir.samples.size() * sizeof(float));
+        ir.sampleRate = rate;
+        ir.name = cab.getProperty("name").toString();
+        applyUserImpulse(std::move(ir));
+    }
+    else
+    {
+        useBuiltInImpulse();
+    }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

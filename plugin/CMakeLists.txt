@@ -16,10 +16,15 @@ juce_add_plugin(SuperModeler
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "SuperModeler needs audio input to process your guitar."
     HARDENED_RUNTIME_ENABLED TRUE
-    HARDENED_RUNTIME_OPTIONS com.apple.security.device.audio-input)
+    HARDENED_RUNTIME_OPTIONS com.apple.security.device.audio-input
+    # The AUv3 extension is always sandboxed; it needs these to record and to open an IR file
+    # the user picks.
+    APP_SANDBOX_ENABLED TRUE
+    APP_SANDBOX_OPTIONS com.apple.security.device.audio-input com.apple.security.files.user-selected.read-only)
 
 target_sources(SuperModeler PRIVATE
-    src/PluginProcessor.cpp)
+    src/PluginProcessor.cpp
+    src/PluginEditor.cpp)
 
 target_compile_definitions(SuperModeler PUBLIC
     JUCE_WEB_BROWSER=0

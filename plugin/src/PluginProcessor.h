@@ -40,14 +40,32 @@ public:
 
     juce::AudioProcessorValueTreeState parameters;
 
+    /** Message thread. Loads an IR file into the cab; returns an error message, or empty on success. */
+    juce::String loadImpulseFile(const juce::File& file);
+    /** Message thread. Back to the built-in cab IR. */
+    void useBuiltInImpulse();
+    juce::String getImpulseName() const;
+
 private:
+    /** The user IR as loaded from disk; it is saved inside the plug-in state, not as a path. */
+    struct UserImpulse
+    {
+        std::vector<float> samples;
+        double sampleRate = 0.0;
+        juce::String name;
+    };
+    void applyUserImpulse(UserImpulse ir);
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     void pushParameters() noexcept;
 
     sm::Engine engine;
+    juce::CriticalSection impulseLock;
+    UserImpulse userImpulse; // empty when the built-in IR is used
     std::atomic<float>* inputGainDb = nullptr;
     std::atomic<float>* outputGainDb = nullptr;
     std::atomic<float>* gateDb = nullptr;
+    std::atomic<float>* cabEnabled = nullptr;
     std::atomic<float>*volume = nullptr, *treble = nullptr, *middle = nullptr, *bass = nullptr, *presence = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SuperModelerProcessor)
