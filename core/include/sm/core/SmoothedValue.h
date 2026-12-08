@@ -13,6 +13,11 @@ inline bool exactlyEqual(float a, float b) noexcept
     return std::equal_to<float>{}(a, b);
 }
 
+inline bool exactlyEqual(double a, double b) noexcept
+{
+    return std::equal_to<double>{}(a, b);
+}
+
 /** Linear ramp towards a target over a fixed time, used to avoid zipper noise on parameter changes. */
 class SmoothedValue
 {

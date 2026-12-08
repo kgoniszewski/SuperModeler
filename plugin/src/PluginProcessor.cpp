@@ -5,6 +5,12 @@ namespace ParamIDs
 {
 const juce::ParameterID inputGain{"input_gain", 1};
 const juce::ParameterID outputGain{"output_gain", 1};
+const juce::ParameterID gate{"gate_threshold", 1};
+const juce::ParameterID volume{"amp_volume", 1};
+const juce::ParameterID treble{"amp_treble", 1};
+const juce::ParameterID middle{"amp_middle", 1};
+const juce::ParameterID bass{"amp_bass", 1};
+const juce::ParameterID presence{"amp_presence", 1};
 } // namespace ParamIDs
 
 SuperModelerProcessor::SuperModelerProcessor()
@@ -15,6 +21,12 @@ SuperModelerProcessor::SuperModelerProcessor()
 {
     inputGainDb = parameters.getRawParameterValue(ParamIDs::inputGain.getParamID());
     outputGainDb = parameters.getRawParameterValue(ParamIDs::outputGain.getParamID());
+    gateDb = parameters.getRawParameterValue(ParamIDs::gate.getParamID());
+    volume = parameters.getRawParameterValue(ParamIDs::volume.getParamID());
+    treble = parameters.getRawParameterValue(ParamIDs::treble.getParamID());
+    middle = parameters.getRawParameterValue(ParamIDs::middle.getParamID());
+    bass = parameters.getRawParameterValue(ParamIDs::bass.getParamID());
+    presence = parameters.getRawParameterValue(ParamIDs::presence.getParamID());
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout SuperModelerProcessor::createParameterLayout()
@@ -25,8 +37,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout SuperModelerProcessor::creat
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     layout.add(std::make_unique<juce::AudioParameterFloat>(ParamIDs::inputGain, "Input", range, 0.0f,
                                                            dbAttributes));
-    layout.add(std::make_unique<juce::AudioParameterFloat>(ParamIDs::outputGain, "Output", range, 0.0f,
+    layout.add(std::make_unique<juce::AudioParameterFloat>(ParamIDs::outputGain, "Output", range, -6.0f,
                                                            dbAttributes));
+
+    layout.add(std::make_unique<juce::AudioParameterFloat>(
+        ParamIDs::gate, "Gate", juce::NormalisableRange<float>{sm::Engine::gateOffDb, -20.0f, 0.5f}, sm::Engine::gateOffDb,
+        juce::AudioParameterFloatAttributes().withLabel("dB").withStringFromValueFunction([](float v, int) {
+            return v <= sm::Engine::gateOffDb ? juce::String("Off") : juce::String(v, 1) + " dB";
+        })));
+
+    // Amp knobs, 0..10 like the front panel.
+    auto knob = [&](const juce::ParameterID& id, const juce::String& name, float def) {
+        layout.add(std::make_unique<juce::AudioParameterFloat>(id, "Amp " + name,
+                                                               juce::NormalisableRange<float>{0.0f, 10.0f, 0.01f}, def));
+    };
+    knob(ParamIDs::volume, "Volume", 3.5f);
+    knob(ParamIDs::treble, "Treble", 6.0f);
+    knob(ParamIDs::middle, "Middle", 5.0f);
+    knob(ParamIDs::bass, "Bass", 5.0f);
+    knob(ParamIDs::presence, "Presence", 5.0f);
     return layout;
 }
 
@@ -42,11 +71,24 @@ bool SuperModelerProcessor::isBusesLayoutSupported(const BusesLayout& layouts) c
     return in == juce::AudioChannelSet::mono() || in == out;
 }
 
-void SuperModelerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
+void SuperModelerProcessor::pushParameters() noexcept
 {
     engine.setInputGainDb(inputGainDb->load());
     engine.setOutputGainDb(outputGainDb->load());
+    engine.setGateThresholdDb(gateDb->load());
+    auto& c = engine.ampControls();
+    c.volume.store(volume->load() * 0.1f);
+    c.treble.store(treble->load() * 0.1f);
+    c.middle.store(middle->load() * 0.1f);
+    c.bass.store(bass->load() * 0.1f);
+    c.presence.store(presence->load() * 0.1f);
+}
+
+void SuperModelerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
+{
+    pushParameters();
     engine.prepare({sampleRate, samplesPerBlock, getTotalNumOutputChannels()});
+    setLatencySamples(engine.getLatencySamples());
 }
 
 void SuperModelerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -57,15 +99,16 @@ void SuperModelerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     const int numOut = getTotalNumOutputChannels();
     const int numSamples = buffer.getNumSamples();
 
-    // Mono guitar in, stereo out: the M0 chain is mono, then copied to every output channel.
-    const int processChannels = numIn == 1 ? 1 : numOut;
+    // The engine's chain is mono: with a stereo input, mix it down into channel 0 first.
+    if (numIn > 1)
+    {
+        buffer.addFrom(0, 0, buffer, 1, 0, numSamples);
+        buffer.applyGain(0, 0, numSamples, 0.5f);
+    }
+    const int processChannels = numOut;
 
-    engine.setInputGainDb(inputGainDb->load());
-    engine.setOutputGainDb(outputGainDb->load());
+    pushParameters();
     engine.process({buffer.getArrayOfWritePointers(), processChannels, numSamples});
-
-    for (int ch = processChannels; ch < numOut; ++ch)
-        buffer.copyFrom(ch, 0, buffer, 0, 0, numSamples);
 }
 
 juce::AudioProcessorEditor* SuperModelerProcessor::createEditor()

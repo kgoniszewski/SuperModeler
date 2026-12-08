@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <vector>
@@ -25,13 +26,16 @@ struct StereoBuffer
     std::array<float*, 2> pointers{};
 };
 
+/** Gain-path tests run with the amp bypassed and unity output. */
 void prepare(sm::Engine& engine, int blockSize = 256)
 {
+    engine.setAmpBypassed(true);
+    engine.setOutputGainDb(0.0f);
     engine.prepare({48000.0, blockSize, 2});
 }
 } // namespace
 
-TEST_CASE("Engine at 0 dB is a bit-exact passthrough")
+TEST_CASE("Engine with the amp bypassed at 0 dB is a bit-exact passthrough")
 {
     sm::Engine engine;
     prepare(engine);
@@ -104,4 +108,39 @@ TEST_CASE("Engine output stays finite")
     engine.process(buffer.view());
     for (float sample : buffer.left)
         REQUIRE(std::isfinite(sample));
+}
+
+TEST_CASE("Engine with the amp runs a guitar-level signal and reports latency")
+{
+    sm::Engine engine;
+    engine.prepare({48000.0, 128, 2});
+    REQUIRE(engine.getLatencySamples() == 47); // 46.5 samples of 4x oversampling, rounded
+
+    double peak = 0.0;
+    for (int block = 0; block < 100; ++block)
+    {
+        StereoBuffer buffer(128, 0.0f);
+        for (size_t i = 0; i < buffer.left.size(); ++i)
+            buffer.left[i] = 0.1f * std::sin(static_cast<float>(block * 128 + static_cast<int>(i)) * 0.03f);
+        engine.process({buffer.pointers.data(), 2, 128});
+        for (size_t i = 0; i < buffer.left.size(); ++i)
+        {
+            REQUIRE(std::isfinite(buffer.left[i]));
+            REQUIRE(buffer.left[i] == buffer.right[i]); // mono chain copied to both sides
+            peak = std::max(peak, static_cast<double>(std::abs(buffer.left[i])));
+        }
+    }
+    REQUIRE(peak > 0.05);
+    REQUIRE(peak < 1.5);
+}
+
+TEST_CASE("Engine processes blocks larger than prepared in chunks")
+{
+    sm::Engine engine;
+    engine.prepare({48000.0, 64, 1});
+    std::vector<float> data(1000, 0.05f);
+    float* ptr = data.data();
+    engine.process({&ptr, 1, 1000});
+    for (float v : data)
+        REQUIRE(std::isfinite(v));
 }
