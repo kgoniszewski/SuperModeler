@@ -7,164 +7,296 @@
 
 namespace
 {
-constexpr float gateOffDb = -96.0f; // the gate block is off at its minimum threshold
+const juce::ParameterID inputGainId{"input_gain", 1};
+const juce::ParameterID outputGainId{"output_gain", 1};
+
+juce::String controlId(int number)
+{
+    return "ctrl_" + juce::String(number).paddedLeft('0', 3);
 }
 
-namespace ParamIDs
+juce::String blockName(const sm::ChainBlockRef& ref)
 {
-const juce::ParameterID inputGain{"input_gain", 1};
-const juce::ParameterID outputGain{"output_gain", 1};
-const juce::ParameterID gate{"gate_threshold", 1};
-const juce::ParameterID volume{"amp_volume", 1};
-const juce::ParameterID treble{"amp_treble", 1};
-const juce::ParameterID middle{"amp_middle", 1};
-const juce::ParameterID bass{"amp_bass", 1};
-const juce::ParameterID presence{"amp_presence", 1};
-const juce::ParameterID cab{"cab_enabled", 1};
-} // namespace ParamIDs
+    const auto block = sm::blocks::createBlock(ref.typeId);
+    return block ? juce::String(block->getInfo().name) : juce::String(ref.typeId);
+}
+} // namespace
 
 SuperModelerProcessor::SuperModelerProcessor()
     : AudioProcessor(BusesProperties()
                          .withInput("Input", juce::AudioChannelSet::mono(), true)
-                         .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      parameters(*this, nullptr, "SuperModeler", createParameterLayout())
-{
-    inputGainDb = parameters.getRawParameterValue(ParamIDs::inputGain.getParamID());
-    outputGainDb = parameters.getRawParameterValue(ParamIDs::outputGain.getParamID());
-    gateDb = parameters.getRawParameterValue(ParamIDs::gate.getParamID());
-    volume = parameters.getRawParameterValue(ParamIDs::volume.getParamID());
-    treble = parameters.getRawParameterValue(ParamIDs::treble.getParamID());
-    middle = parameters.getRawParameterValue(ParamIDs::middle.getParamID());
-    bass = parameters.getRawParameterValue(ParamIDs::bass.getParamID());
-    presence = parameters.getRawParameterValue(ParamIDs::presence.getParamID());
-    cabEnabled = parameters.getRawParameterValue(ParamIDs::cab.getParamID());
-
-    // M2b: a fixed chain (gate, amp, cab) driven by the M1 host parameters. The editable chain and
-    // its generic host parameters arrive in M2c/M2d.
-    auto ref = [](uint32_t slot, std::string_view type) {
-        const auto info = sm::blocks::createBlock(type)->getInfo();
-        return sm::ChainBlockRef{slot, std::string(type), std::make_shared<sm::ParameterStore>(info.parameters)};
-    };
-    const auto gate = ref(gateSlot, "dyn.noise_gate");
-    const auto amp = ref(ampSlot, "amp.us_tweed_bass");
-    const auto cab = ref(cabSlot, "cab.ir");
-    gateStore = gate.store;
-    ampStore = amp.store;
-    cabStore = cab.store;
-    sm::ChainLayout layout;
-    for (const auto& r : {gate, amp, cab})
-        layout.nodes.push_back(sm::ChainNode::single(r));
-    engine.setLayout(layout);
-}
-
-sm::blocks::CabBlock* SuperModelerProcessor::cabBlock() const
-{
-    return dynamic_cast<sm::blocks::CabBlock*>(engine.findBlock(cabSlot));
-}
-
-juce::AudioProcessorValueTreeState::ParameterLayout SuperModelerProcessor::createParameterLayout()
+                         .withOutput("Output", juce::AudioChannelSet::stereo(), true))
 {
     const juce::NormalisableRange<float> range{sm::Engine::minGainDb, sm::Engine::maxGainDb, 0.1f};
-    const auto dbAttributes = juce::AudioParameterFloatAttributes().withLabel("dB");
+    const auto db = juce::AudioParameterFloatAttributes().withLabel("dB");
+    addParameter(inputGain = new juce::AudioParameterFloat(inputGainId, "Input", range, 0.0f, db));
+    addParameter(outputGain = new juce::AudioParameterFloat(outputGainId, "Output", range, -6.0f, db));
+    for (int i = 1; i <= numControls; ++i)
+    {
+        auto* control = new AssignableParameter(i, controlId(i));
+        controls.push_back(control);
+        addParameter(control);
+    }
 
-    juce::AudioProcessorValueTreeState::ParameterLayout layout;
-    layout.add(std::make_unique<juce::AudioParameterFloat>(ParamIDs::inputGain, "Input", range, 0.0f,
-                                                           dbAttributes));
-    layout.add(std::make_unique<juce::AudioParameterFloat>(ParamIDs::outputGain, "Output", range, -6.0f,
-                                                           dbAttributes));
-
-    layout.add(std::make_unique<juce::AudioParameterFloat>(
-        ParamIDs::gate, "Gate", juce::NormalisableRange<float>{gateOffDb, -20.0f, 0.5f}, gateOffDb,
-        juce::AudioParameterFloatAttributes().withLabel("dB").withStringFromValueFunction([](float v, int) {
-            return v <= gateOffDb ? juce::String("Off") : juce::String(v, 1) + " dB";
-        })));
-
-    // Amp knobs, 0..10 like the front panel.
-    auto knob = [&](const juce::ParameterID& id, const juce::String& name, float def) {
-        layout.add(std::make_unique<juce::AudioParameterFloat>(id, "Amp " + name,
-                                                               juce::NormalisableRange<float>{0.0f, 10.0f, 0.01f}, def));
-    };
-    knob(ParamIDs::volume, "Volume", 3.5f);
-    knob(ParamIDs::treble, "Treble", 6.0f);
-    knob(ParamIDs::middle, "Middle", 5.0f);
-    knob(ParamIDs::bass, "Bass", 5.0f);
-    knob(ParamIDs::presence, "Presence", 5.0f);
-
-    layout.add(std::make_unique<juce::AudioParameterBool>(ParamIDs::cab, "Cab", true));
-    return layout;
+    applyPreset(defaultPreset());
+    startTimerHz(2); // frees retired chains
 }
+
+SuperModelerProcessor::~SuperModelerProcessor()
+{
+    stopTimer();
+}
+
+sm::Preset SuperModelerProcessor::defaultPreset()
+{
+    sm::Preset preset;
+    preset.name = "Default";
+    sm::chain::append(preset.layout, "dyn.noise_gate");
+    sm::chain::append(preset.layout, "amp.us_tweed_bass");
+    sm::chain::append(preset.layout, "cab.ir");
+    const auto delay = sm::chain::append(preset.layout, "delay.digital");
+    sm::chain::findBlock(preset.layout, delay)->store->enabled = false;
+    sm::chain::findBlock(preset.layout, 1)->store->set(0, -96.0f); // gate off until wanted
+    return preset; // automation is filled in by auto-assignment
+}
+
+// ---- Audio -----------------------------------------------------------------------------------
 
 bool SuperModelerProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
 {
     const auto in = layouts.getMainInputChannelSet();
     const auto out = layouts.getMainOutputChannelSet();
-
     if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
         return false;
-
     // Guitar in: mono -> mono, mono -> stereo or stereo -> stereo.
     return in == juce::AudioChannelSet::mono() || in == out;
 }
 
-void SuperModelerProcessor::pushParameters() noexcept
-{
-    engine.setInputGainDb(inputGainDb->load());
-    engine.setOutputGainDb(outputGainDb->load());
-    gateStore->set(0, gateDb->load());
-    ampStore->set(sm::blocks::TweedAmpBlock::volume, volume->load());
-    ampStore->set(sm::blocks::TweedAmpBlock::treble, treble->load());
-    ampStore->set(sm::blocks::TweedAmpBlock::middle, middle->load());
-    ampStore->set(sm::blocks::TweedAmpBlock::bass, bass->load());
-    ampStore->set(sm::blocks::TweedAmpBlock::presence, presence->load());
-    cabStore->enabled.store(cabEnabled->load() >= 0.5f);
-}
-
 void SuperModelerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
-    pushParameters();
+    engine.setInputGainDb(inputGain->get());
+    engine.setOutputGainDb(outputGain->get());
     engine.prepare({sampleRate, samplesPerBlock, getTotalNumOutputChannels()});
+    applyImpulses();
     setLatencySamples(engine.getLatencySamples());
-
-    // An IR restored with the state before the chain existed goes in now.
-    const juce::ScopedLock lock(impulseLock);
-    if (!userImpulse.samples.empty())
-        if (auto* cab = cabBlock())
-            cab->getCabinet().loadUserImpulse(userImpulse.samples, userImpulse.sampleRate,
-                                              userImpulse.name.toStdString());
 }
 
 void SuperModelerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
+    engine.setInputGainDb(inputGain->get());
+    engine.setOutputGainDb(outputGain->get());
 
-    const int numIn = getTotalNumInputChannels();
-    const int numOut = getTotalNumOutputChannels();
-    const int numSamples = buffer.getNumSamples();
+    const bool stereoIn = getTotalNumInputChannels() > 1;
+    engine.process({buffer.getArrayOfWritePointers(), getTotalNumOutputChannels(), buffer.getNumSamples()}, stereoIn);
+}
 
-    // The engine's chain is mono: with a stereo input, mix it down into channel 0 first.
-    if (numIn > 1)
+void SuperModelerProcessor::timerCallback()
+{
+    engine.collectGarbage();
+}
+
+// ---- Model -----------------------------------------------------------------------------------
+
+void SuperModelerProcessor::layoutChanged(bool autoAssignNew)
+{
+    // Drop what belongs to blocks that are gone.
+    std::erase_if(impulses, [&](const auto& kv) { return sm::chain::findBlock(layout, kv.first) == nullptr; });
+    for (auto& a : automation)
+        if (a && sm::chain::findBlock(layout, a->slotId) == nullptr)
+            a.reset();
+
+    if (autoAssignNew)
+        for (const auto* ref : sm::chain::allBlocks(layout))
+        {
+            const bool mapped = std::any_of(automation.begin(), automation.end(),
+                                            [&](const auto& a) { return a && a->slotId == ref->slotId; });
+            if (!mapped)
+                autoAssign(*ref);
+        }
+
+    engine.setLayout(layout);
+    applyImpulses();
+    applyAutomation();
+    ++layoutVersion;
+    setLatencySamples(engine.getLatencySamples());
+}
+
+void SuperModelerProcessor::autoAssign(const sm::ChainBlockRef& ref)
+{
+    const auto block = sm::blocks::createBlock(ref.typeId);
+    if (!block)
+        return;
+    automation.resize(numControls);
+    auto assignNext = [&](const std::string& paramId) {
+        for (auto& a : automation)
+            if (!a)
+            {
+                a = sm::AutomationTarget{ref.slotId, paramId};
+                return;
+            }
+    };
+    if (ref.typeId != sm::blocks::mixerTypeId)
+        assignNext(std::string(sm::AutomationTarget::enabledId));
+    for (const auto& spec : block->getInfo().parameters)
+        assignNext(spec.id);
+}
+
+void SuperModelerProcessor::applyAutomation()
+{
+    automation.resize(numControls);
+
+    // Number repeated block types ("Delay 2") so names stay distinct in the host.
+    std::map<uint32_t, juce::String> names;
+    std::map<std::string, int> seen;
+    for (const auto* ref : sm::chain::allBlocks(layout))
     {
-        buffer.addFrom(0, 0, buffer, 1, 0, numSamples);
-        buffer.applyGain(0, 0, numSamples, 0.5f);
+        const int n = ++seen[ref->typeId];
+        names[ref->slotId] = blockName(*ref) + (n > 1 ? " " + juce::String(n) : juce::String());
     }
-    const int processChannels = numOut;
 
-    pushParameters();
-    engine.process({buffer.getArrayOfWritePointers(), processChannels, numSamples});
+    for (size_t i = 0; i < controls.size(); ++i)
+    {
+        const auto& a = automation[i];
+        const auto* ref = a ? sm::chain::findBlock(layout, a->slotId) : nullptr;
+        if (ref == nullptr)
+        {
+            controls[i]->assign(nullptr);
+            continue;
+        }
+        const auto info = sm::blocks::createBlock(ref->typeId)->getInfo();
+        auto target = std::make_unique<AssignableParameter::Target>();
+        target->store = ref->store;
+        if (a->parameterId == sm::AutomationTarget::enabledId)
+        {
+            target->index = -1;
+            target->name = names[ref->slotId] + " On";
+        }
+        else
+        {
+            target->index = info.indexOf(a->parameterId);
+            if (target->index < 0)
+            {
+                controls[i]->assign(nullptr);
+                continue;
+            }
+            target->spec = info.parameters[static_cast<size_t>(target->index)];
+            target->name = names[ref->slotId] + " " + juce::String(target->spec.name);
+        }
+        controls[i]->assign(std::move(target));
+    }
+    updateHostDisplay(ChangeDetails().withParameterInfoChanged(true));
 }
 
-juce::AudioProcessorEditor* SuperModelerProcessor::createEditor()
+void SuperModelerProcessor::applyImpulses()
 {
-    return new SuperModelerEditor(*this);
+    for (const auto* ref : sm::chain::allBlocks(layout))
+    {
+        auto* cab = dynamic_cast<sm::blocks::CabBlock*>(engine.findBlock(ref->slotId));
+        if (cab == nullptr)
+            continue;
+        const auto it = impulses.find(ref->slotId);
+        auto& cabinet = cab->getCabinet();
+        if (it == impulses.end())
+        {
+            if (!cabinet.isUsingBuiltIn())
+                cabinet.useBuiltIn();
+        }
+        else if (cabinet.isUsingBuiltIn() || cabinet.getImpulseName() != it->second.name
+                 || cabinet.getUserImpulse().size() != it->second.samples.size())
+            cabinet.loadUserImpulse(it->second.samples, it->second.sampleRate, it->second.name);
+    }
 }
 
-namespace
+uint32_t SuperModelerProcessor::addBlock(std::string_view typeId, const sm::ChainPosition& position)
 {
-const juce::Identifier cabImpulseTag{"CabImpulse"};
-} // namespace
+    const auto id = sm::chain::insert(layout, position, typeId);
+    if (id != 0)
+        layoutChanged(true);
+    return id;
+}
 
-juce::String SuperModelerProcessor::loadImpulseFile(const juce::File& file)
+uint32_t SuperModelerProcessor::appendBlock(std::string_view typeId)
 {
+    return addBlock(typeId, {layout.nodes.size(), -1, 0});
+}
+
+void SuperModelerProcessor::removeBlock(uint32_t slotId)
+{
+    if (sm::chain::remove(layout, slotId))
+        layoutChanged(false);
+}
+
+void SuperModelerProcessor::moveBlock(uint32_t slotId, const sm::ChainPosition& to)
+{
+    if (sm::chain::move(layout, slotId, to))
+        layoutChanged(false);
+}
+
+uint32_t SuperModelerProcessor::addSplit(size_t node)
+{
+    const auto id = sm::chain::insertSplit(layout, node);
+    layoutChanged(true);
+    return id;
+}
+
+void SuperModelerProcessor::removeSplit(size_t node)
+{
+    if (sm::chain::removeSplit(layout, node))
+        layoutChanged(false);
+}
+
+AssignableParameter* SuperModelerProcessor::controlFor(uint32_t slotId, int index) const
+{
+    const auto* ref = sm::chain::findBlock(layout, slotId);
+    if (ref == nullptr)
+        return nullptr;
+    std::string paramId(sm::AutomationTarget::enabledId);
+    if (index >= 0)
+    {
+        const auto info = sm::blocks::createBlock(ref->typeId)->getInfo();
+        if (index >= static_cast<int>(info.parameters.size()))
+            return nullptr;
+        paramId = info.parameters[static_cast<size_t>(index)].id;
+    }
+    for (size_t i = 0; i < automation.size() && i < controls.size(); ++i)
+        if (automation[i] && automation[i]->slotId == slotId && automation[i]->parameterId == paramId)
+            return controls[i];
+    return nullptr;
+}
+
+void SuperModelerProcessor::setBlockParameter(uint32_t slotId, int index, float value)
+{
+    const auto* ref = sm::chain::findBlock(layout, slotId);
+    if (ref == nullptr || index < 0)
+        return;
+    const auto info = sm::blocks::createBlock(ref->typeId)->getInfo();
+    if (index >= static_cast<int>(info.parameters.size()))
+        return;
+    const auto& spec = info.parameters[static_cast<size_t>(index)];
+    if (auto* control = controlFor(slotId, index))
+        control->setValueNotifyingHost(spec.toNormalised(value));
+    else
+        ref->store->set(static_cast<size_t>(index), spec.clamp(value));
+}
+
+void SuperModelerProcessor::setBlockEnabled(uint32_t slotId, bool enabled)
+{
+    const auto* ref = sm::chain::findBlock(layout, slotId);
+    if (ref == nullptr)
+        return;
+    if (auto* control = controlFor(slotId, -1))
+        control->setValueNotifyingHost(enabled ? 1.0f : 0.0f);
+    else
+        ref->store->enabled = enabled;
+}
+
+juce::String SuperModelerProcessor::loadImpulseFile(uint32_t cabSlot, const juce::File& file)
+{
+    const auto* ref = sm::chain::findBlock(layout, cabSlot);
+    if (ref == nullptr || ref->typeId != "cab.ir")
+        return "No cab block to load the IR into.";
+
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
@@ -180,85 +312,123 @@ juce::String SuperModelerProcessor::loadImpulseFile(const juce::File& file)
     if (!reader->read(&buffer, 0, length, 0, true, true))
         return "Could not read " + file.getFileName();
 
-    UserImpulse ir;
-    ir.samples.assign(buffer.getReadPointer(0), buffer.getReadPointer(0) + length);
-    ir.sampleRate = reader->sampleRate;
-    ir.name = file.getFileNameWithoutExtension();
-    applyUserImpulse(std::move(ir));
+    // Store it as the cab will play it (trimmed, level-matched), so the state holds the same IR.
+    sm::dsp::Cabinet probe;
+    probe.loadUserImpulse({buffer.getReadPointer(0), buffer.getReadPointer(0) + length}, reader->sampleRate,
+                          file.getFileNameWithoutExtension().toStdString());
+    impulses[cabSlot] = {probe.getUserImpulse(), probe.getUserImpulseRate(), probe.getImpulseName()};
+    applyImpulses();
     return {};
 }
 
-void SuperModelerProcessor::applyUserImpulse(UserImpulse ir)
+void SuperModelerProcessor::useBuiltInImpulse(uint32_t cabSlot)
 {
-    if (auto* cab = cabBlock())
-        cab->getCabinet().loadUserImpulse(ir.samples, ir.sampleRate, ir.name.toStdString());
-    const juce::ScopedLock lock(impulseLock);
-    userImpulse = std::move(ir);
+    impulses.erase(cabSlot);
+    applyImpulses();
 }
 
-void SuperModelerProcessor::useBuiltInImpulse()
+juce::String SuperModelerProcessor::getImpulseName(uint32_t cabSlot) const
 {
-    if (auto* cab = cabBlock())
-        cab->getCabinet().useBuiltIn();
-    const juce::ScopedLock lock(impulseLock);
-    userImpulse = {};
+    const auto it = impulses.find(cabSlot);
+    return it != impulses.end() ? juce::String(it->second.name) : juce::String(sm::dsp::Cabinet::builtInName());
 }
 
-juce::String SuperModelerProcessor::getImpulseName() const
+// ---- State -----------------------------------------------------------------------------------
+
+sm::Preset SuperModelerProcessor::makePreset() const
 {
-    if (auto* cab = cabBlock())
-        return juce::String(cab->getCabinet().getImpulseName());
-    const juce::ScopedLock lock(impulseLock);
-    return userImpulse.samples.empty() ? juce::String(sm::dsp::Cabinet::builtInName()) : userImpulse.name;
+    sm::Preset preset;
+    preset.name = presetName;
+    preset.inputGainDb = inputGain->get();
+    preset.outputGainDb = outputGain->get();
+    preset.layout = layout;
+    preset.impulses = impulses;
+    preset.automation = automation;
+    return preset;
+}
+
+void SuperModelerProcessor::applyPreset(const sm::Preset& preset)
+{
+    presetName = preset.name;
+    *inputGain = preset.inputGainDb;
+    *outputGain = preset.outputGainDb;
+    layout = preset.layout;
+    impulses = preset.impulses;
+    automation = preset.automation;
+    // A preset without an automation map (new or hand-written) gets one.
+    const bool hasMap = std::any_of(automation.begin(), automation.end(), [](const auto& a) { return a.has_value(); });
+    layoutChanged(!hasMap);
 }
 
 void SuperModelerProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    auto state = parameters.copyState();
-    {
-        // The IR travels with the project, so it reloads on another machine and inside the AUv3 sandbox.
-        const juce::ScopedLock lock(impulseLock);
-        if (!userImpulse.samples.empty())
-        {
-            juce::ValueTree cab(cabImpulseTag);
-            cab.setProperty("name", userImpulse.name, nullptr);
-            cab.setProperty("sampleRate", userImpulse.sampleRate, nullptr);
-            cab.setProperty("samples",
-                            juce::MemoryBlock(userImpulse.samples.data(), userImpulse.samples.size() * sizeof(float)),
-                            nullptr);
-            state.appendChild(cab, nullptr);
-        }
-    }
-    if (auto xml = state.createXml())
-        copyXmlToBinary(*xml, destData);
+    const auto json = sm::toJson(makePreset());
+    destData.replaceAll(json.data(), json.size());
 }
 
 void SuperModelerProcessor::setStateInformation(const void* data, int sizeInBytes)
 {
-    auto xml = getXmlFromBinary(data, sizeInBytes);
-    if (xml == nullptr || !xml->hasTagName(parameters.state.getType()))
+    // State from M1 (parameter XML) is migrated to the block chain.
+    if (auto xml = getXmlFromBinary(data, sizeInBytes))
+    {
+        if (auto preset = migrateM1State(*xml))
+            applyPreset(*preset);
         return;
-
-    auto state = juce::ValueTree::fromXml(*xml);
-    const auto cab = state.getChildWithName(cabImpulseTag);
-    state.removeChild(cab, nullptr);
-    parameters.replaceState(state);
-
-    const auto* block = cab.isValid() ? cab.getProperty("samples").getBinaryData() : nullptr;
-    const double rate = cab.getProperty("sampleRate", 0.0);
-    if (block != nullptr && block->getSize() >= sizeof(float) && rate > 0.0)
-    {
-        UserImpulse ir;
-        ir.samples.resize(block->getSize() / sizeof(float));
-        std::memcpy(ir.samples.data(), block->getData(), ir.samples.size() * sizeof(float));
-        ir.sampleRate = rate;
-        ir.name = cab.getProperty("name").toString();
-        applyUserImpulse(std::move(ir));
     }
-    else
+
+    std::string error;
+    const std::string_view text(static_cast<const char*>(data), static_cast<size_t>(std::max(0, sizeInBytes)));
+    if (auto preset = sm::fromJson(text, error))
     {
-        useBuiltInImpulse();
+        applyPreset(*preset);
+        return;
     }
+    DBG("SuperModeler: state not loaded: " << error);
+}
+
+std::optional<sm::Preset> SuperModelerProcessor::migrateM1State(const juce::XmlElement& xml)
+{
+    if (!xml.hasTagName("SuperModeler"))
+        return std::nullopt;
+
+    auto preset = defaultPreset();
+    auto value = [&](const char* id, float fallback) {
+        for (auto* p : xml.getChildWithTagNameIterator("PARAM"))
+            if (p->getStringAttribute("id") == id)
+                return static_cast<float>(p->getDoubleAttribute("value", fallback));
+        return fallback;
+    };
+    preset.inputGainDb = value("input_gain", 0.0f);
+    preset.outputGainDb = value("output_gain", -6.0f);
+
+    auto set = [&](uint32_t slot, const char* param, float v) {
+        const auto* ref = sm::chain::findBlock(preset.layout, slot);
+        const auto info = sm::blocks::createBlock(ref->typeId)->getInfo();
+        ref->store->set(static_cast<size_t>(info.indexOf(param)), v);
+    };
+    set(1, "threshold", value("gate_threshold", -96.0f));
+    for (const char* knob : {"volume", "treble", "middle", "bass", "presence"})
+        set(2, knob, value(("amp_" + std::string(knob)).c_str(), 5.0f));
+    sm::chain::findBlock(preset.layout, 3)->store->enabled = value("cab_enabled", 1.0f) >= 0.5f;
+
+    if (auto* cab = xml.getChildByName("CabImpulse"))
+    {
+        // ValueTree writes a binary property as the attribute "base64:<name>".
+        juce::MemoryBlock block;
+        if (block.fromBase64Encoding(cab->getStringAttribute("base64:samples")) && block.getSize() >= sizeof(float))
+        {
+            std::vector<float> samples(block.getSize() / sizeof(float));
+            std::memcpy(samples.data(), block.getData(), samples.size() * sizeof(float));
+            preset.impulses[3] = {std::move(samples), cab->getDoubleAttribute("sampleRate", 48000.0),
+                                  cab->getStringAttribute("name").toStdString()};
+        }
+    }
+    return preset;
+}
+
+juce::AudioProcessorEditor* SuperModelerProcessor::createEditor()
+{
+    return new SuperModelerEditor(*this);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

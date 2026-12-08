@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Plug-in shell tests: state round trip, M1 state migration, host controls.
+#include "../src/PluginProcessor.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+using Catch::Matchers::WithinAbs;
+
+namespace
+{
+struct Juce
+{
+    juce::ScopedJuceInitialiser_GUI init;
+};
+
+float blockValue(const SuperModelerProcessor& p, uint32_t slot, const char* param)
+{
+    const auto* ref = sm::chain::findBlock(p.getLayout(), slot);
+    const auto info = sm::blocks::createBlock(ref->typeId)->getInfo();
+    return ref->store->get(static_cast<size_t>(info.indexOf(param)));
+}
+} // namespace
+
+TEST_CASE("Plug-in state round-trips the chain, values, IR and automation")
+{
+    Juce juce;
+    SuperModelerProcessor a;
+    a.prepareToPlay(48000.0, 256);
+
+    const auto delay = a.appendBlock("delay.digital");
+    REQUIRE(delay != 0);
+    a.setBlockParameter(2, 0, 7.5f); // amp volume
+    a.setBlockEnabled(delay, true);
+    REQUIRE(a.controlFor(2, 0) != nullptr); // auto-assigned to a host control
+    REQUIRE(a.controlFor(2, 0)->getName(100) == "US Tweed Bass Volume");
+    REQUIRE(a.controlFor(delay, -1)->getName(100) == "Digital Delay 2 On");
+
+    juce::MemoryBlock state;
+    a.getStateInformation(state);
+
+    SuperModelerProcessor b;
+    b.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    REQUIRE(b.getLayout().nodes.size() == a.getLayout().nodes.size());
+    REQUIRE_THAT(blockValue(b, 2, "volume"), WithinAbs(7.5, 1e-6));
+    REQUIRE(sm::chain::findBlock(b.getLayout(), delay)->store->enabled.load());
+    REQUIRE(b.controlFor(2, 0)->getName(100) == "US Tweed Bass Volume");
+
+    // Host automation reaches the block.
+    b.controlFor(2, 0)->setValue(0.0f);
+    REQUIRE_THAT(blockValue(b, 2, "volume"), WithinAbs(0.0, 1e-6));
+
+    // Removing a block frees its controls.
+    b.removeBlock(delay);
+    REQUIRE(b.controlFor(delay, -1) == nullptr);
+}
+
+TEST_CASE("State saved by M1 (parameter XML) opens as the equivalent chain")
+{
+    Juce juce;
+    juce::XmlElement xml("SuperModeler");
+    auto param = [&](const char* id, double v) {
+        auto* p = xml.createNewChildElement("PARAM");
+        p->setAttribute("id", id);
+        p->setAttribute("value", v);
+    };
+    param("input_gain", 2.0);
+    param("output_gain", -9.0);
+    param("gate_threshold", -50.0);
+    param("amp_volume", 8.0);
+    param("amp_treble", 3.0);
+    param("cab_enabled", 0.0);
+
+    juce::ValueTree cab("CabImpulse");
+    const float samples[] = {1.0f, 0.5f, -0.25f};
+    cab.setProperty("name", "Old IR", nullptr);
+    cab.setProperty("sampleRate", 44100.0, nullptr);
+    cab.setProperty("samples", juce::MemoryBlock(samples, sizeof samples), nullptr);
+    xml.addChildElement(cab.createXml().release());
+
+    juce::MemoryBlock state;
+    juce::AudioProcessor::copyXmlToBinary(xml, state);
+
+    SuperModelerProcessor p;
+    p.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    REQUIRE_THAT(blockValue(p, 1, "threshold"), WithinAbs(-50.0, 1e-6));
+    REQUIRE_THAT(blockValue(p, 2, "volume"), WithinAbs(8.0, 1e-6));
+    REQUIRE_THAT(blockValue(p, 2, "treble"), WithinAbs(3.0, 1e-6));
+    REQUIRE_FALSE(sm::chain::findBlock(p.getLayout(), 3)->store->enabled.load());
+    REQUIRE(p.getImpulseName(3) == "Old IR");
+    REQUIRE(p.makePreset().impulses.at(3).samples.size() == 3);
+    REQUIRE_THAT(p.makePreset().outputGainDb, WithinAbs(-9.0, 1e-4));
+}

@@ -4,6 +4,7 @@
 | --- | --- | --- | --- |
 | [JUCE](https://github.com/juce-framework/JUCE) | 9.0.7 | AGPLv3 (used under its open-source option) | Plug-in formats, standalone app, UI |
 | [VST 3 SDK](https://github.com/steinbergmedia/vst3sdk) (bundled with JUCE) | 3.8.x | MIT | VST3 format |
+| [JSON for Modern C++](https://github.com/nlohmann/json) | 3.12.0 | MIT | Presets and plug-in state |
 | [Catch2](https://github.com/catchorg/Catch2) | 3.9.1 | BSL-1.0 | Unit tests only, not shipped |
 
 The built-in cabinet impulse response (`resources/ir/synthetic_4x10_open.wav`) is synthetic: it is

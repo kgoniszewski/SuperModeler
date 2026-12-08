@@ -12,7 +12,7 @@ SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p)
     loadButton.onClick = [this] { chooseImpulseFile(); };
     addAndMakeVisible(loadButton);
 
-    builtInButton.onClick = [this] { processor.useBuiltInImpulse(); };
+    builtInButton.onClick = [this] { processor.useBuiltInImpulse(cabSlot()); };
     addAndMakeVisible(builtInButton);
 
     timerCallback();
@@ -39,7 +39,10 @@ void SuperModelerEditor::resized()
 
 void SuperModelerEditor::timerCallback()
 {
-    const auto text = "Cab IR: " + processor.getImpulseName();
+    const auto slot = cabSlot();
+    loadButton.setEnabled(slot != 0);
+    builtInButton.setEnabled(slot != 0);
+    const auto text = slot != 0 ? "Cab IR: " + processor.getImpulseName(slot) : juce::String("No cab in the chain");
     if (cabLabel.getText() != text)
         cabLabel.setText(text, juce::dontSendNotification);
 }
@@ -54,7 +57,7 @@ void SuperModelerEditor::chooseImpulseFile()
         const auto file = fc.getResult();
         if (file == juce::File())
             return;
-        const auto error = processor.loadImpulseFile(file);
+        const auto error = processor.loadImpulseFile(cabSlot(), file);
         if (error.isNotEmpty())
             juce::AlertWindow::showAsync(juce::MessageBoxOptions()
                                              .withIconType(juce::MessageBoxIconType::WarningIcon)
@@ -64,4 +67,12 @@ void SuperModelerEditor::chooseImpulseFile()
                                          nullptr);
         timerCallback();
     });
+}
+
+uint32_t SuperModelerEditor::cabSlot() const
+{
+    for (const auto* ref : sm::chain::allBlocks(processor.getLayout()))
+        if (ref->typeId == "cab.ir")
+            return ref->slotId;
+    return 0;
 }
