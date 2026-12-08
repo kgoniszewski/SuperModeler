@@ -26,6 +26,9 @@ ctest --test-dir build -C Release
 
 Artefacts land in `build/plugin/SuperModeler_artefacts/Release/` (`AU`, `AUv3`, `VST3`, `Standalone`).
 
+If a binary built by Xcode is killed as soon as it starts ("Subprocess killed"), check its
+signature with `codesign -dv --verbose=2 <binary>`; local builds are signed ad hoc by default.
+
 The DSP core and its tests also build on Linux without JUCE:
 
 ```sh

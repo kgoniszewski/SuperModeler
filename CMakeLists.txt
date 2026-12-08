@@ -11,6 +11,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Local Xcode builds: sign ad hoc ("Sign to Run Locally") unless a real identity is given,
+# so binaries start on Apple Silicon without a development team. Matches CI.
+if(CMAKE_GENERATOR STREQUAL "Xcode")
+    set(CMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "-" CACHE STRING "Xcode code signing identity")
+    set(CMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "" CACHE STRING "Xcode development team ID")
+endif()
+
 option(SM_BUILD_PLUGIN "Build the JUCE plug-in and standalone app" ON)
 option(SM_BUILD_TESTS "Build the DSP core unit tests" ON)
 

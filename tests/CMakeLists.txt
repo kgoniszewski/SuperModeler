@@ -11,4 +11,6 @@ add_executable(sm_core_tests
 target_link_libraries(sm_core_tests PRIVATE sm_core Catch2::Catch2WithMain)
 
 include(${catch2_SOURCE_DIR}/extras/Catch.cmake)
-catch_discover_tests(sm_core_tests)
+# PRE_TEST: list the tests when ctest runs, not as a post-build step, so a test binary that
+# macOS refuses to start can't fail the whole build.
+catch_discover_tests(sm_core_tests DISCOVERY_MODE PRE_TEST)
