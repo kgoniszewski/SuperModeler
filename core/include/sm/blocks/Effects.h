@@ -5,6 +5,7 @@
 #include "sm/core/SmoothedValue.h"
 #include "sm/dsp/Biquad.h"
 #include "sm/dsp/Compressor.h"
+#include "sm/dsp/DelayLine.h"
 #include "sm/dsp/Oversampler.h"
 #include "sm/fx/GreenDrive.h"
 
@@ -113,6 +114,109 @@ private:
     std::array<double, numParams> current{};
     std::array<dsp::Biquad, numBands> filters[2];
     SmoothedValue gain;
+};
+
+/** Two modulated delay lines with quadrature LFOs (left 0°, right 90°). Stereo. */
+class ChorusBlock final : public Block
+{
+public:
+    enum Param { rate, depth, mix, tone };
+    static BlockInfo describe();
+    explicit ChorusBlock(std::shared_ptr<ParameterStore> store = nullptr);
+
+    void prepare(const ProcessSpec& spec) override;
+    void reset() noexcept override;
+    void process(AudioView audio) noexcept override;
+    double getTailSeconds() const noexcept override { return 0.05; }
+
+    static constexpr double centreMs = 7.0, maxSwingMs = 4.0;
+
+private:
+    double fs = 48000.0;
+    dsp::DelayLine lines[2];
+    double phase = 0.0;
+    double toneState[2] = {0.0, 0.0};
+    SmoothedValue swing, wet, dry;
+};
+
+/**
+ * Spring reverb tank, grey-box: per channel one spring = dispersion (a cascade of stretched
+ * first-order all-passes, giving the chirp), a round-trip delay with feedback, and a low-pass at
+ * the spring's cut-off. Dwell drives the tank through a soft clipper, like the driver tube. Stereo.
+ */
+class SpringReverbBlock final : public Block
+{
+public:
+    enum Param { dwell, decay, tone, mix };
+    static BlockInfo describe();
+    explicit SpringReverbBlock(std::shared_ptr<ParameterStore> store = nullptr);
+
+    void prepare(const ProcessSpec& spec) override;
+    void reset() noexcept override;
+    void process(AudioView audio) noexcept override;
+    double getTailSeconds() const noexcept override;
+
+    static constexpr int numAllpasses = 30;
+    static constexpr int maxStretch = 32;
+    static constexpr double allpassCoeff = 0.6;
+    static constexpr double dispersionCutoff = 4000.0; // Hz, sets the stretch factor
+
+private:
+    struct Spring
+    {
+        dsp::DelayLine loop;
+        size_t length = 1;
+        float apX[numAllpasses][maxStretch] = {};
+        float apY[numAllpasses][maxStretch] = {};
+        double lowPass = 0.0, highPass = 0.0, highPassIn = 0.0;
+        float feedback = 0.0f;
+    };
+
+    float runSpring(Spring& s, float input, double lowPassCoeff, double feedbackGain) noexcept;
+
+    double fs = 48000.0;
+    int stretch = 6;
+    int apPos = 0;
+    Spring springs[2];
+    SmoothedValue wet, dry, drive;
+};
+
+/**
+ * Hall reverb: pre-delay, four series all-pass diffusers, then an 8-line feedback delay network
+ * (Hadamard matrix, per-line damping, four lines slowly modulated). Stereo.
+ */
+class HallReverbBlock final : public Block
+{
+public:
+    enum Param { decay, predelay, damping, mix };
+    static BlockInfo describe();
+    explicit HallReverbBlock(std::shared_ptr<ParameterStore> store = nullptr);
+
+    void prepare(const ProcessSpec& spec) override;
+    void reset() noexcept override;
+    void process(AudioView audio) noexcept override;
+    double getTailSeconds() const noexcept override;
+
+    static constexpr int numLines = 8;
+    static constexpr int numDiffusers = 4;
+    static constexpr double maxPredelayMs = 200.0;
+
+private:
+    void updateLoop() noexcept;
+
+    double fs = 48000.0;
+    dsp::DelayLine predelayLine;
+    dsp::DelayLine diffusers[numDiffusers];
+    size_t diffuserLength[numDiffusers] = {};
+    dsp::DelayLine lines[numLines];
+    double lineLength[numLines] = {};
+    double gains[numLines] = {};
+    double damp[numLines] = {};
+    double dampCoeff = 0.0;
+    double lfoPhase = 0.0;
+    double lastDecay = -1.0, lastDamping = -1.0;
+    SmoothedValue wet, dry;
+    SmoothedValue predelaySamples;
 };
 
 } // namespace sm::blocks

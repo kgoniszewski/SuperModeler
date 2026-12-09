@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <vector>
@@ -169,4 +170,118 @@ TEST_CASE("Parametric EQ is flat at its defaults and each band lands where it is
     REQUIRE_THAT(toDb(rms * std::numbers::sqrt2 / 0.1), WithinAbs(15.0, 0.3));
     REQUIRE_THAT(toDb(eq.magnitudeAt(16000.0)), WithinAbs(-6.0 + 3.0, 0.5)); // high shelf plus level
     REQUIRE(toDb(eq.magnitudeAt(30.0)) < -15.0);
+}
+
+namespace
+{
+/** Runs a stereo block over (l, r) in blocks. */
+void runStereo(sm::Block& block, std::vector<float>& l, std::vector<float>& r)
+{
+    for (size_t pos = 0; pos < l.size(); pos += blockSize)
+    {
+        float* ch[] = {l.data() + pos, r.data() + pos};
+        block.process({ch, 2, static_cast<int>(std::min<size_t>(blockSize, l.size() - pos))});
+    }
+}
+
+/** Energy (dB) of both channels in [start, start + length). */
+double windowDb(const std::vector<float>& l, const std::vector<float>& r, size_t start, size_t length)
+{
+    double e = 0.0;
+    for (size_t i = start; i < start + length; ++i)
+        e += static_cast<double>(l[i]) * l[i] + static_cast<double>(r[i]) * r[i];
+    return 10.0 * std::log10(e / static_cast<double>(length) + 1e-30);
+}
+
+/** Seconds for a 300 Hz tone burst's tail to drop by 20 dB, times 3 (an RT60 estimate). */
+double decayTime(sm::Block& block, double seconds)
+{
+    const auto n = static_cast<size_t>(seconds * fs);
+    const auto burst = static_cast<size_t>(0.3 * fs);
+    std::vector<float> l(n, 0.0f), r(n, 0.0f);
+    for (size_t i = 0; i < burst; ++i)
+        l[i] = r[i] = static_cast<float>(0.1 * std::sin(2.0 * std::numbers::pi * 300.0 * static_cast<double>(i) / fs));
+    runStereo(block, l, r);
+    const size_t window = 2400; // 50 ms
+    const double start = windowDb(l, r, burst + 4800, window); // skip the first 100 ms of tail
+    for (size_t s = burst + 4800; s + window < n; s += 240)
+        if (windowDb(l, r, s, window) < start - 20.0)
+            return 3.0 * static_cast<double>(s - burst - 4800) / fs;
+    return -1.0;
+}
+} // namespace
+
+TEST_CASE("Chorus is a delay of 7 ms at zero depth and spreads left from right when it moves")
+{
+    sm::blocks::ChorusBlock chorus;
+    chorus.setParameter("depth", 0.0f);
+    chorus.setParameter("mix", 100.0f);
+    chorus.setParameter("tone", 20000.0f);
+    chorus.prepare({fs, blockSize, 2});
+    std::vector<float> l(4096, 0.0f), r(4096, 0.0f);
+    l[0] = r[0] = 1.0f;
+    runStereo(chorus, l, r);
+    const auto peak = std::max_element(l.begin(), l.end(), [](float a, float b) { return std::abs(a) < std::abs(b); });
+    REQUIRE(std::distance(l.begin(), peak) == static_cast<long>(std::lround(0.007 * fs)));
+
+    chorus.setParameter("depth", 100.0f);
+    chorus.setParameter("rate", 2.0f);
+    chorus.reset();
+    std::vector<float> a(static_cast<size_t>(fs), 0.0f), b(a.size(), 0.0f);
+    for (size_t i = 0; i < a.size(); ++i)
+        a[i] = b[i] = static_cast<float>(0.1 * std::sin(2.0 * std::numbers::pi * 1000.0 * static_cast<double>(i) / fs));
+    runStereo(chorus, a, b);
+    double diff = 0.0, energy = 0.0;
+    for (size_t i = a.size() / 2; i < a.size(); ++i)
+    {
+        diff += (a[i] - b[i]) * (a[i] - b[i]);
+        energy += a[i] * a[i];
+    }
+    REQUIRE(diff > 0.1 * energy);                                                         // the sides differ
+    REQUIRE_THAT(toDb(std::sqrt(energy / (a.size() / 2.0)) / (0.1 / std::numbers::sqrt2)), WithinAbs(0.0, 1.0)); // level kept
+}
+
+TEST_CASE("Spring and hall reverbs decay as set, pass the dry signal at zero mix and report their tails")
+{
+    sm::blocks::HallReverbBlock hall;
+    hall.setParameter("mix", 100.0f);
+    hall.setParameter("predelay", 0.0f);
+    hall.setParameter("damping", 16000.0f);
+    for (float t60 : {1.0f, 3.0f})
+    {
+        hall.setParameter("decay", t60);
+        hall.prepare({fs, blockSize, 2});
+        const double measured = decayTime(hall, t60 + 1.5);
+        INFO("hall decay " << t60 << " s, measured " << measured << " s");
+        REQUIRE_THAT(measured, WithinAbs(t60, 0.2 * t60));
+    }
+    REQUIRE(hall.getTailSeconds() >= 3.0);
+
+    sm::blocks::SpringReverbBlock spring;
+    spring.setParameter("mix", 100.0f);
+    spring.setParameter("tone", 6000.0f);
+    spring.prepare({fs, blockSize, 2});
+    spring.setParameter("decay", 1.0f);
+    spring.reset();
+    const double shortTail = decayTime(spring, 3.0);
+    spring.setParameter("decay", 4.0f);
+    spring.reset();
+    const double longTail = decayTime(spring, 6.0);
+    INFO("spring tails " << shortTail << " and " << longTail << " s");
+    REQUIRE(shortTail > 0.5);
+    REQUIRE(longTail > 2.5 * shortTail);
+
+    // Zero mix: the input comes through untouched (the wet part keeps running silently).
+    for (sm::Block* block : {static_cast<sm::Block*>(&hall), static_cast<sm::Block*>(&spring)})
+    {
+        block->setParameter(block->getInfo().indexOf("mix"), 0.0f);
+        block->reset();
+        std::vector<float> l(2048), r(2048);
+        for (size_t i = 0; i < l.size(); ++i)
+            l[i] = r[i] = static_cast<float>(std::sin(0.01 * static_cast<double>(i)));
+        const auto copy = l;
+        runStereo(*block, l, r);
+        for (size_t i = 0; i < l.size(); ++i)
+            REQUIRE(l[i] == copy[i]);
+    }
 }

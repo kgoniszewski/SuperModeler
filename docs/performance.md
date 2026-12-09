@@ -105,6 +105,9 @@ Measured with `sm_bench --block 64`:
   x86. Scaled by the usual ×0.56 for an M1, that is about 10.4 %, just over the 10 % budget.
 - With the US Clean Twin the same chain is about 7 % on an M1.
 
+M3e adds chorus (0.15 %), spring (0.6 %) and hall (0.6 %). A Twin chain with drive, chorus,
+delay and hall measures 10.2 % on x86, about 5.7 % on an M1.
+
 If the Recto chain must fit too, the next steps are those listed above: an eco mode at 2x
 oversampling, or tabulating the plate-current power law. To confirm on a real Mac, read
 `sm_bench` in the macOS CI job.
