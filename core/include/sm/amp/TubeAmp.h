@@ -66,13 +66,47 @@ struct AmpDesign
         double posKnee = 25.0, posMax = 40.0, negKnee = 80.0, negMax = 110.0;
     };
 
+    /**
+     * Any passive R/C network with pots and switches, described node by node (node 0 is ground).
+     * For tone stacks and pot networks that are not the FMV type. The network is driven by an ideal
+     * voltage source at its input node; put the driving stage's output resistance in as a resistor.
+     */
+    struct Network
+    {
+        enum class Taper
+        {
+            linear,
+            audio
+        };
+        enum class Kind
+        {
+            resistor,  // value ohms
+            capacitor, // value farads
+            potTop,    // (1 - taper(position)) * value: lug 3 to wiper
+            potBottom, // taper(position) * value: wiper to lug 1
+            rheostat,  // taper(position) * value: a pot used as a variable resistor
+            switched   // value ohms when the control is above 0.5, open otherwise
+        };
+        struct Part
+        {
+            Kind kind;
+            int a, b;
+            double value;
+            ControlRef control = ControlRef::constant(0.5);
+            Taper taper = Taper::audio;
+        };
+        int numNodes = 2; // including ground
+        int input = 1, output = 1;
+        std::vector<Part> parts;
+    };
+
     /** Fixed linear gain or loss, e.g. a mixing resistor network. */
     struct Gain
     {
         double factor = 1.0;
     };
 
-    using Element = std::variant<Stage, Pot, Tone, Follower, Gain>;
+    using Element = std::variant<Stage, Pot, Tone, Follower, Gain, Network>;
 
     std::vector<Element> preamp;
     PowerAmpParams power;
@@ -101,7 +135,8 @@ private:
         pot,
         tone,
         follower,
-        gain
+        gain,
+        network
     };
     struct Slot
     {
@@ -120,7 +155,16 @@ private:
         bool lastBright = false;
     };
 
+    struct NetworkState
+    {
+        AmpDesign::Network design;
+        circuit::LinearCircuit circuit{2, 1};
+        std::vector<int> resistorIndex; // per part, -1 for capacitors
+    };
+
     void preparePot(PotState& pot);
+    void prepareNetwork(NetworkState& net);
+    void setNetwork(NetworkState& net) noexcept;
     void setPot(PotState& pot, double position, bool bright, bool snap) noexcept;
     double processPot(PotState& pot, double x) noexcept;
     static double follower(const AmpDesign::Follower& f, double x) noexcept;
@@ -135,6 +179,7 @@ private:
     std::vector<AmpDesign::Tone> toneDesigns;
     std::vector<AmpDesign::Follower> followers;
     std::vector<double> gains;
+    std::vector<NetworkState> networks;
     std::vector<double> controls;
     PowerAmp power;
     double fs = 192000.0;

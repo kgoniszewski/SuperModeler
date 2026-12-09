@@ -52,6 +52,8 @@ x86 container, block 128:
 | Gate + US Tweed Bass + cab | 12.3 % | 13.2–14.1 % |
 | Gate + US Clean Twin + cab | – | 13.0 % |
 | Power amp | 1.8 % | 4.1–4.4 % |
+| Gate + Brit Top Boost + cab (3 triode stages, 2 networks) | – | 18.3 % |
+| Gate + Brit 800 + cab (3 triode stages, 1 network) | – | 17.4 % |
 
 On the Mac mini that is roughly 9–10 % for amp and cab (scaling the M1 ratio), at the edge of the
 budget with no effects yet. The next optimisation candidates, in order: a cheaper saturation in the

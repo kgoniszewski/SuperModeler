@@ -25,6 +25,21 @@ const std::vector<AmpModel>& ampModels()
            ParameterSpec::knob("middle", "Middle", 5.0f), ParameterSpec::knob("bass", "Bass", 5.0f),
            ParameterSpec::knob("presence", "Presence", 5.0f)}},
          amp::designs::usTweedBass()},
+        {{"amp.brit_top_boost",
+          "Brit Top Boost",
+          BlockCategory::Amp,
+          false,
+          {ParameterSpec::knob("volume", "Volume", 3.0f), ParameterSpec::knob("treble", "Treble", 6.0f),
+           ParameterSpec::knob("bass", "Bass", 5.0f), ParameterSpec::knob("cut", "Cut", 3.0f)}},
+         amp::designs::britTopBoost()},
+        {{"amp.brit_800",
+          "Brit 800",
+          BlockCategory::Amp,
+          false,
+          {ParameterSpec::knob("gain", "Gain", 6.0f), ParameterSpec::knob("treble", "Treble", 6.0f),
+           ParameterSpec::knob("middle", "Middle", 5.0f), ParameterSpec::knob("bass", "Bass", 5.0f),
+           ParameterSpec::knob("presence", "Presence", 5.0f), ParameterSpec::knob("master", "Master", 5.0f)}},
+         amp::designs::brit800()},
     };
     return models;
 }
