@@ -11,6 +11,7 @@ add_library(sm_core STATIC
     src/Cabinet.cpp
     src/Parameter.cpp
     src/Block.cpp
+    src/Chain.cpp
     src/blocks/Blocks.cpp)
 
 target_include_directories(sm_core PUBLIC include)

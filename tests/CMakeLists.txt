@@ -12,7 +12,8 @@ add_executable(sm_core_tests
     test_amp.cpp
     test_convolver.cpp
     test_cabinet.cpp
-    test_blocks.cpp)
+    test_blocks.cpp
+    test_chain.cpp)
 
 target_link_libraries(sm_core_tests PRIVATE sm_core Catch2::Catch2WithMain)
 

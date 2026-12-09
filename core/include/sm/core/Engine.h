@@ -1,81 +1,96 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include "sm/amp/TweedAmp.h"
 #include "sm/core/AudioTypes.h"
+#include "sm/core/Chain.h"
 #include "sm/core/SmoothedValue.h"
-#include "sm/dsp/Cabinet.h"
-#include "sm/dsp/NoiseGate.h"
-#include "sm/dsp/Oversampler.h"
 
 #include <atomic>
+#include <memory>
+#include <mutex>
+#include <vector>
 
 namespace sm
 {
 
 /**
- * Top-level signal-chain engine shared by the standalone app and every plug-in format.
+ * Top-level engine shared by the standalone app and every plug-in format:
+ * input gain -> block chain -> output gain.
  *
- * Milestone M1: input gain -> noise gate -> [4x oversampled] US Tweed Bass amp -> cabinet IR -> output gain.
- * The chain is mono (guitar); the result is copied to every output channel.
- * The block graph arrives in M2. Parameter setters may be called from any thread.
+ * Threading:
+ *  - prepare(), setLayout(), findBlock() and collectGarbage(): message thread.
+ *  - process(): audio thread; never allocates, locks or frees.
+ *  - gain setters: any thread.
+ *
+ * A new layout is built off the audio thread and swapped in with a 30 ms crossfade, so editing
+ * the chain while playing does not click. Parameter values live in the layout's ParameterStores
+ * and reach the playing blocks directly, with no rebuild.
  */
 class Engine
 {
 public:
     static constexpr float minGainDb = -24.0f;
     static constexpr float maxGainDb = 24.0f;
-    static constexpr float gateOffDb = -96.0f;
+    static constexpr double crossfadeSeconds = 0.03;
 
-    /** Volts at the amp input for a full-scale (0 dBFS) sample. */
-    static constexpr double inputVoltsAtFullScale = 1.0;
-
-    struct AmpControls
-    {
-        std::atomic<float> volume{0.35f}, treble{0.6f}, middle{0.5f}, bass{0.5f}, presence{0.5f};
-    };
+    Engine();
+    ~Engine();
 
     void prepare(const ProcessSpec& spec);
     void reset() noexcept;
-    void process(AudioView audio) noexcept;
+
+    /**
+     * Audio thread. Channel 0 is the guitar; with two or more input channels and stereoInput true,
+     * channel 1 is used too. Output goes to the first two channels (more are filled with channel 0).
+     */
+    void process(AudioView audio, bool stereoInput = false) noexcept;
+
+    /** Builds the chain for this layout and hands it to the audio thread. */
+    void setLayout(const ChainLayout& layout);
+    const ChainLayout& getLayout() const noexcept { return layout; }
+
+    /** The block now playing for a slot (for IR loading, meters). Message thread. */
+    Block* findBlock(uint32_t slotId) const noexcept;
+
+    /** Frees chains the audio thread no longer uses. Message thread; also done by setLayout(). */
+    void collectGarbage();
 
     void setInputGainDb(float decibels) noexcept;
     void setOutputGainDb(float decibels) noexcept;
-    void setGateThresholdDb(float decibels) noexcept { gateDb.store(decibels, std::memory_order_relaxed); }
-    void setAmpBypassed(bool bypassed) noexcept { ampBypassed.store(bypassed, std::memory_order_relaxed); }
-    AmpControls& ampControls() noexcept { return controls; }
 
-    void setCabEnabled(bool on) noexcept { cabinet.setEnabled(on); }
-    /** The cabinet block; its IR loaders must be called from a non-audio thread. */
-    dsp::Cabinet& getCabinet() noexcept { return cabinet; }
-    const dsp::Cabinet& getCabinet() const noexcept { return cabinet; }
-
-    /** Latency added by oversampling, in samples at the host rate. */
+    /** Latency of the newest layout, in samples at the host rate. */
     int getLatencySamples() const noexcept;
+    double getTailSeconds() const noexcept;
 
     const ProcessSpec& getSpec() const noexcept { return spec; }
 
 private:
     static float clampGain(float decibels) noexcept;
-    void processChunk(float* mono, int numSamples) noexcept;
-    void updateAmpControls() noexcept;
+    void publish(std::shared_ptr<ChainProcessor> chain);
+    void processChunk(float* left, float* right, int numSamples, bool stereo) noexcept;
 
     ProcessSpec spec;
+    bool prepared = false;
+    ChainLayout layout;
+
+    // Message thread ownership.
+    std::shared_ptr<ChainProcessor> newest;
+    std::vector<std::shared_ptr<ChainProcessor>> graveyard;
+    uint64_t nextGeneration = 1;
+
+    // Hand-over to the audio thread.
+    std::atomic<ChainProcessor*> pending{nullptr};
+    std::atomic<uint64_t> oldestInUse{0}; // published by the audio thread
+
+    // Audio thread.
+    ChainProcessor* active = nullptr;
+    ChainProcessor* fadingOut = nullptr;
+    int fadeRemaining = 0, fadeLength = 1;
+    std::vector<float> inL, inR, oldL, oldR;
 
     std::atomic<float> inputGainDb{0.0f};
-    std::atomic<float> outputGainDb{-6.0f};
-    std::atomic<float> gateDb{gateOffDb};
-    std::atomic<bool> ampBypassed{false};
-    AmpControls controls;
-
-    SmoothedValue inputGain;
-    SmoothedValue outputGain;
-
-    dsp::NoiseGate gate;
-    dsp::Oversampler oversampler;
-    amp::TweedAmp amp;
-    dsp::Cabinet cabinet;
-    amp::TweedAmp::Controls currentControls;
+    std::atomic<float> outputGainDb{0.0f};
+    SmoothedValue inputGain, outputGain;
 };
 
 } // namespace sm

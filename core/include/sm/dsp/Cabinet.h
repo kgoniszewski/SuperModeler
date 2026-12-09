@@ -33,6 +33,9 @@ public:
     void useBuiltIn();
 
     bool isUsingBuiltIn() const;
+    /** The loaded user IR (trimmed and level-matched) and its sample rate; empty for the built-in. */
+    std::vector<float> getUserImpulse() const;
+    double getUserImpulseRate() const;
     std::string getImpulseName() const;
 
     void setEnabled(bool on) noexcept { enabled.store(on, std::memory_order_relaxed); }

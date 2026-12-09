@@ -23,7 +23,7 @@ BlockInfo GateBlock::describe()
             {ParameterSpec::linear("threshold", "Threshold", -96.0f, -20.0f, -60.0f, "dB")}};
 }
 
-GateBlock::GateBlock() : Block(describe()) {}
+GateBlock::GateBlock(std::shared_ptr<ParameterStore> store) : Block(describe(), std::move(store)) {}
 
 void GateBlock::prepare(const ProcessSpec& spec)
 {
@@ -56,7 +56,7 @@ BlockInfo TweedAmpBlock::describe()
              ParameterSpec::knob("presence", "Presence", 5.0f)}};
 }
 
-TweedAmpBlock::TweedAmpBlock() : Block(describe()) {}
+TweedAmpBlock::TweedAmpBlock(std::shared_ptr<ParameterStore> store) : Block(describe(), std::move(store)) {}
 
 void TweedAmpBlock::prepare(const ProcessSpec& spec)
 {
@@ -113,7 +113,16 @@ BlockInfo CabBlock::describe()
             {ParameterSpec::linear("level", "Level", -24.0f, 12.0f, 0.0f, "dB")}};
 }
 
-CabBlock::CabBlock() : Block(describe()) {}
+CabBlock::CabBlock(std::shared_ptr<ParameterStore> store) : Block(describe(), std::move(store)) {}
+
+void CabBlock::copyStateFrom(const Block& other)
+{
+    const auto* cab = dynamic_cast<const CabBlock*>(&other);
+    if (cab == nullptr || cab->cabinet.isUsingBuiltIn())
+        return;
+    cabinet.loadUserImpulse(cab->cabinet.getUserImpulse(), cab->cabinet.getUserImpulseRate(),
+                            cab->cabinet.getImpulseName());
+}
 
 void CabBlock::prepare(const ProcessSpec& spec)
 {
@@ -151,7 +160,7 @@ BlockInfo DelayBlock::describe()
              ParameterSpec::logarithmic("tone", "Tone", 1000.0f, 20000.0f, 6000.0f, "Hz")}};
 }
 
-DelayBlock::DelayBlock() : Block(describe()) {}
+DelayBlock::DelayBlock(std::shared_ptr<ParameterStore> store) : Block(describe(), std::move(store)) {}
 
 void DelayBlock::prepare(const ProcessSpec& spec)
 {
@@ -228,7 +237,7 @@ BlockInfo VolumeBlock::describe()
             {ParameterSpec::linear("gain", "Gain", -60.0f, 12.0f, 0.0f, "dB")}};
 }
 
-VolumeBlock::VolumeBlock() : Block(describe()) {}
+VolumeBlock::VolumeBlock(std::shared_ptr<ParameterStore> store) : Block(describe(), std::move(store)) {}
 
 void VolumeBlock::prepare(const ProcessSpec& spec)
 {
@@ -252,6 +261,70 @@ void VolumeBlock::process(AudioView audio) noexcept
     }
 }
 
+// ---- Mixer ----------------------------------------------------------------------------------
+
+BlockInfo MixerBlock::describe()
+{
+    return {std::string(mixerTypeId),
+            "Mixer",
+            BlockCategory::Utility,
+            true,
+            {ParameterSpec::linear("level_a", "Level A", -60.0f, 12.0f, 0.0f, "dB"),
+             ParameterSpec::linear("pan_a", "Pan A", -100.0f, 100.0f, 0.0f, "%"),
+             ParameterSpec::linear("level_b", "Level B", -60.0f, 12.0f, 0.0f, "dB"),
+             ParameterSpec::linear("pan_b", "Pan B", -100.0f, 100.0f, 0.0f, "%")}};
+}
+
+MixerBlock::MixerBlock(std::shared_ptr<ParameterStore> store) : Block(describe(), std::move(store)) {}
+
+namespace
+{
+/** Left and right gains for a level and a pan (-100..100), constant power, unity at centre. */
+void panGains(float levelDb, float pan, float& left, float& right) noexcept
+{
+    const float g = decibelsToGain(levelDb);
+    const double angle = (static_cast<double>(pan) * 0.01 + 1.0) * std::numbers::pi * 0.25; // 0..pi/2
+    left = static_cast<float>(g * std::cos(angle) * std::numbers::sqrt2);
+    right = static_cast<float>(g * std::sin(angle) * std::numbers::sqrt2);
+}
+} // namespace
+
+void MixerBlock::prepare(const ProcessSpec& spec)
+{
+    for (auto& g : gains)
+        g.prepare(spec.sampleRate, rampSeconds);
+    reset();
+}
+
+void MixerBlock::reset() noexcept
+{
+    float l = 0.0f, r = 0.0f;
+    panGains(param(levelA), param(panA), l, r);
+    gains[0].setCurrentAndTarget(l);
+    gains[1].setCurrentAndTarget(r);
+    panGains(param(levelB), param(panB), l, r);
+    gains[2].setCurrentAndTarget(l);
+    gains[3].setCurrentAndTarget(r);
+}
+
+void MixerBlock::mix(AudioView a, AudioView b, AudioView out) noexcept
+{
+    float l = 0.0f, r = 0.0f;
+    panGains(param(levelA), param(panA), l, r);
+    gains[0].setTarget(l);
+    gains[1].setTarget(r);
+    panGains(param(levelB), param(panB), l, r);
+    gains[2].setTarget(l);
+    gains[3].setTarget(r);
+
+    for (int i = 0; i < out.numSamples; ++i)
+    {
+        const float al = a.channel(0)[i], ar = a.channel(1)[i], bl = b.channel(0)[i], br = b.channel(1)[i];
+        out.channel(0)[i] = gains[0].next() * al + gains[2].next() * bl;
+        out.channel(1)[i] = gains[1].next() * ar + gains[3].next() * br;
+    }
+}
+
 // ---- Registry --------------------------------------------------------------------------------
 
 namespace
@@ -259,13 +332,13 @@ namespace
 struct Entry
 {
     BlockInfo info;
-    std::function<std::unique_ptr<Block>()> create;
+    std::function<std::unique_ptr<Block>(std::shared_ptr<ParameterStore>)> create;
 };
 
 template <typename T>
 Entry entry()
 {
-    return {T::describe(), [] { return std::make_unique<T>(); }};
+    return {T::describe(), [](std::shared_ptr<ParameterStore> store) { return std::make_unique<T>(std::move(store)); }};
 }
 
 const std::vector<Entry>& registry()
@@ -287,11 +360,13 @@ const std::vector<BlockInfo>& blockTypes()
     return infos;
 }
 
-std::unique_ptr<Block> createBlock(std::string_view typeId)
+std::unique_ptr<Block> createBlock(std::string_view typeId, std::shared_ptr<ParameterStore> store)
 {
+    if (typeId == mixerTypeId)
+        return std::make_unique<MixerBlock>(std::move(store));
     for (const auto& e : registry())
         if (e.info.typeId == typeId)
-            return e.create();
+            return e.create(std::move(store));
     return nullptr;
 }
 

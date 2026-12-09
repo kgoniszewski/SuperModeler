@@ -29,11 +29,17 @@ int BlockInfo::indexOf(const std::string& parameterId) const noexcept
     return -1;
 }
 
-Block::Block(BlockInfo blockInfo)
-    : info(std::move(blockInfo)), values(std::make_unique<std::atomic<float>[]>(info.parameters.size()))
+ParameterStore::ParameterStore(const std::vector<ParameterSpec>& specs) : values(specs.size())
 {
-    for (size_t i = 0; i < info.parameters.size(); ++i)
-        values[i].store(info.parameters[i].defaultValue, std::memory_order_relaxed);
+    for (size_t i = 0; i < specs.size(); ++i)
+        values[i].store(specs[i].defaultValue, std::memory_order_relaxed);
+}
+
+Block::Block(BlockInfo blockInfo, std::shared_ptr<ParameterStore> store)
+    : info(std::move(blockInfo)),
+      values(store && store->size() == info.parameters.size() ? std::move(store)
+                                                              : std::make_shared<ParameterStore>(info.parameters))
+{
 }
 
 void Block::setParameter(int index, float value) noexcept
@@ -41,7 +47,7 @@ void Block::setParameter(int index, float value) noexcept
     if (index < 0 || index >= getNumParameters())
         return;
     const auto i = static_cast<size_t>(index);
-    values[i].store(info.parameters[i].clamp(value), std::memory_order_relaxed);
+    values->set(i, info.parameters[i].clamp(value));
 }
 
 float Block::getParameter(int index) const noexcept

@@ -26,17 +26,28 @@ struct StereoBuffer
     std::array<float*, 2> pointers{};
 };
 
-/** Gain-path tests run with the amp and cab bypassed and unity output. */
+/** Gain-path tests run with an empty chain and unity output. */
 void prepare(sm::Engine& engine, int blockSize = 256)
 {
-    engine.setAmpBypassed(true);
-    engine.setCabEnabled(false);
     engine.setOutputGainDb(0.0f);
     engine.prepare({48000.0, blockSize, 2});
 }
+
+sm::ChainBlockRef ref(uint32_t slot, const char* type)
+{
+    return {slot, type, nullptr};
+}
+
+sm::ChainLayout ampChain()
+{
+    sm::ChainLayout layout;
+    for (auto r : {ref(1, "dyn.noise_gate"), ref(2, "amp.us_tweed_bass"), ref(3, "cab.ir")})
+        layout.nodes.push_back(sm::ChainNode::single(r));
+    return layout;
+}
 } // namespace
 
-TEST_CASE("Engine with the amp bypassed at 0 dB is a bit-exact passthrough")
+TEST_CASE("Engine with an empty chain at 0 dB is a bit-exact passthrough")
 {
     sm::Engine engine;
     prepare(engine);
@@ -114,6 +125,8 @@ TEST_CASE("Engine output stays finite")
 TEST_CASE("Engine with the amp runs a guitar-level signal and reports latency")
 {
     sm::Engine engine;
+    engine.setLayout(ampChain());
+    engine.setOutputGainDb(-6.0f);
     engine.prepare({48000.0, 128, 2});
     REQUIRE(engine.getLatencySamples() == 47); // 46.5 samples of 4x oversampling, rounded
 
@@ -138,6 +151,7 @@ TEST_CASE("Engine with the amp runs a guitar-level signal and reports latency")
 TEST_CASE("Engine processes blocks larger than prepared in chunks")
 {
     sm::Engine engine;
+    engine.setLayout(ampChain());
     engine.prepare({48000.0, 64, 1});
     std::vector<float> data(1000, 0.05f);
     float* ptr = data.data();

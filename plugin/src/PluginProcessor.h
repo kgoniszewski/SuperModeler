@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "sm/blocks/Blocks.h"
 #include "sm/core/Engine.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -55,6 +56,10 @@ private:
         juce::String name;
     };
     void applyUserImpulse(UserImpulse ir);
+    sm::blocks::CabBlock* cabBlock() const;
+
+    static constexpr uint32_t gateSlot = 1, ampSlot = 2, cabSlot = 3;
+    std::shared_ptr<sm::ParameterStore> gateStore, ampStore, cabStore;
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     void pushParameters() noexcept;

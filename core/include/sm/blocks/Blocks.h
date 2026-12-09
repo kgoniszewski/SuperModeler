@@ -21,7 +21,7 @@ class GateBlock final : public Block
 public:
     enum Param { threshold };
     static BlockInfo describe();
-    GateBlock();
+    explicit GateBlock(std::shared_ptr<ParameterStore> store = nullptr);
 
     void prepare(const ProcessSpec& spec) override;
     void reset() noexcept override;
@@ -37,7 +37,7 @@ class TweedAmpBlock final : public Block
 public:
     enum Param { volume, treble, middle, bass, presence };
     static BlockInfo describe();
-    TweedAmpBlock();
+    explicit TweedAmpBlock(std::shared_ptr<ParameterStore> store = nullptr);
 
     void prepare(const ProcessSpec& spec) override;
     void reset() noexcept override;
@@ -61,11 +61,13 @@ class CabBlock final : public Block
 public:
     enum Param { level };
     static BlockInfo describe();
-    CabBlock();
+    explicit CabBlock(std::shared_ptr<ParameterStore> store = nullptr);
 
     void prepare(const ProcessSpec& spec) override;
     void reset() noexcept override;
     void process(AudioView audio) noexcept override;
+
+    void copyStateFrom(const Block& other) override;
 
     /** The IR loaders must be called from a non-audio thread. */
     dsp::Cabinet& getCabinet() noexcept { return cabinet; }
@@ -82,7 +84,7 @@ class DelayBlock final : public Block
 public:
     enum Param { time, feedback, mix, tone };
     static BlockInfo describe();
-    DelayBlock();
+    explicit DelayBlock(std::shared_ptr<ParameterStore> store = nullptr);
 
     void prepare(const ProcessSpec& spec) override;
     void reset() noexcept override;
@@ -106,7 +108,7 @@ class VolumeBlock final : public Block
 public:
     enum Param { gainDb };
     static BlockInfo describe();
-    VolumeBlock();
+    explicit VolumeBlock(std::shared_ptr<ParameterStore> store = nullptr);
 
     void prepare(const ProcessSpec& spec) override;
     void reset() noexcept override;
@@ -116,10 +118,39 @@ private:
     SmoothedValue gain;
 };
 
-/** Every block type, in menu order. */
+/**
+ * Merges the two paths of a split: level and pan for each. Not a block in the menu; every split
+ * owns one, and its parameters are automatable like a block's.
+ */
+class MixerBlock final : public Block
+{
+public:
+    enum Param { levelA, panA, levelB, panB };
+    static BlockInfo describe();
+    explicit MixerBlock(std::shared_ptr<ParameterStore> store = nullptr);
+
+    void prepare(const ProcessSpec& spec) override;
+    void reset() noexcept override;
+    /** Unused: a mixer has two inputs; see mix(). */
+    void process(AudioView) noexcept override {}
+
+    /** out = A and B with their levels and pans. All views are stereo; out may alias a. */
+    void mix(AudioView a, AudioView b, AudioView out) noexcept;
+
+private:
+    SmoothedValue gains[4]; // A left, A right, B left, B right
+};
+
+/** Every block type a user can add, in menu order. */
 const std::vector<BlockInfo>& blockTypes();
 
-/** A new block of the given type, or nullptr if the type is unknown. Not for the audio thread. */
-std::unique_ptr<Block> createBlock(std::string_view typeId);
+/** Type id of the split mixer. */
+inline constexpr std::string_view mixerTypeId = "util.mixer";
+
+/**
+ * A new block of the given type (including the mixer), or nullptr if the type is unknown.
+ * With a store, the block shares it. Not for the audio thread.
+ */
+std::unique_ptr<Block> createBlock(std::string_view typeId, std::shared_ptr<ParameterStore> store = nullptr);
 
 } // namespace sm::blocks

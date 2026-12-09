@@ -6,6 +6,7 @@
 #include "sm/amp/PowerAmp.h"
 #include "sm/amp/ToneStack.h"
 #include "sm/amp/TriodeStage.h"
+#include "sm/blocks/Blocks.h"
 #include "sm/core/Engine.h"
 #include "sm/dsp/Cabinet.h"
 #include "sm/dsp/Oversampler.h"
@@ -101,14 +102,23 @@ int main(int argc, char** argv)
     // Full engine, as the plug-in runs it.
     {
         sm::Engine engine;
-        engine.ampControls().volume.store(static_cast<float>(opt.volume));
-        engine.prepare({opt.rate, opt.block, 1});
-        std::vector<float> buffer(input);
+        sm::ChainLayout layout;
+        for (const char* type : {"dyn.noise_gate", "amp.us_tweed_bass", "cab.ir"})
+        {
+            const auto info = sm::blocks::createBlock(type)->getInfo();
+            auto store = std::make_shared<sm::ParameterStore>(info.parameters);
+            if (info.indexOf("volume") >= 0)
+                store->set(static_cast<size_t>(info.indexOf("volume")), static_cast<float>(opt.volume * 10.0));
+            layout.nodes.push_back(sm::ChainNode::single({static_cast<uint32_t>(layout.nodes.size() + 1), type, store}));
+        }
+        engine.setLayout(layout);
+        engine.prepare({opt.rate, opt.block, 2});
+        std::vector<float> buffer(input), right(input.size());
         const double t = timeIt([&] {
             for (int pos = 0; pos + opt.block <= frames; pos += opt.block)
             {
-                float* ch[] = {buffer.data() + pos};
-                engine.process({ch, 1, opt.block});
+                float* ch[] = {buffer.data() + pos, right.data() + pos};
+                engine.process({ch, 2, opt.block});
             }
         });
         sink = buffer[buffer.size() / 2];

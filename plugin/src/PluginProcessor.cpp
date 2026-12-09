@@ -5,6 +5,11 @@
 #include <algorithm>
 #include <cstring>
 
+namespace
+{
+constexpr float gateOffDb = -96.0f; // the gate block is off at its minimum threshold
+}
+
 namespace ParamIDs
 {
 const juce::ParameterID inputGain{"input_gain", 1};
@@ -33,6 +38,28 @@ SuperModelerProcessor::SuperModelerProcessor()
     bass = parameters.getRawParameterValue(ParamIDs::bass.getParamID());
     presence = parameters.getRawParameterValue(ParamIDs::presence.getParamID());
     cabEnabled = parameters.getRawParameterValue(ParamIDs::cab.getParamID());
+
+    // M2b: a fixed chain (gate, amp, cab) driven by the M1 host parameters. The editable chain and
+    // its generic host parameters arrive in M2c/M2d.
+    auto ref = [](uint32_t slot, std::string_view type) {
+        const auto info = sm::blocks::createBlock(type)->getInfo();
+        return sm::ChainBlockRef{slot, std::string(type), std::make_shared<sm::ParameterStore>(info.parameters)};
+    };
+    const auto gate = ref(gateSlot, "dyn.noise_gate");
+    const auto amp = ref(ampSlot, "amp.us_tweed_bass");
+    const auto cab = ref(cabSlot, "cab.ir");
+    gateStore = gate.store;
+    ampStore = amp.store;
+    cabStore = cab.store;
+    sm::ChainLayout layout;
+    for (const auto& r : {gate, amp, cab})
+        layout.nodes.push_back(sm::ChainNode::single(r));
+    engine.setLayout(layout);
+}
+
+sm::blocks::CabBlock* SuperModelerProcessor::cabBlock() const
+{
+    return dynamic_cast<sm::blocks::CabBlock*>(engine.findBlock(cabSlot));
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout SuperModelerProcessor::createParameterLayout()
@@ -47,9 +74,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout SuperModelerProcessor::creat
                                                            dbAttributes));
 
     layout.add(std::make_unique<juce::AudioParameterFloat>(
-        ParamIDs::gate, "Gate", juce::NormalisableRange<float>{sm::Engine::gateOffDb, -20.0f, 0.5f}, sm::Engine::gateOffDb,
+        ParamIDs::gate, "Gate", juce::NormalisableRange<float>{gateOffDb, -20.0f, 0.5f}, gateOffDb,
         juce::AudioParameterFloatAttributes().withLabel("dB").withStringFromValueFunction([](float v, int) {
-            return v <= sm::Engine::gateOffDb ? juce::String("Off") : juce::String(v, 1) + " dB";
+            return v <= gateOffDb ? juce::String("Off") : juce::String(v, 1) + " dB";
         })));
 
     // Amp knobs, 0..10 like the front panel.
@@ -83,14 +110,13 @@ void SuperModelerProcessor::pushParameters() noexcept
 {
     engine.setInputGainDb(inputGainDb->load());
     engine.setOutputGainDb(outputGainDb->load());
-    engine.setGateThresholdDb(gateDb->load());
-    auto& c = engine.ampControls();
-    c.volume.store(volume->load() * 0.1f);
-    c.treble.store(treble->load() * 0.1f);
-    c.middle.store(middle->load() * 0.1f);
-    c.bass.store(bass->load() * 0.1f);
-    c.presence.store(presence->load() * 0.1f);
-    engine.setCabEnabled(cabEnabled->load() >= 0.5f);
+    gateStore->set(0, gateDb->load());
+    ampStore->set(sm::blocks::TweedAmpBlock::volume, volume->load());
+    ampStore->set(sm::blocks::TweedAmpBlock::treble, treble->load());
+    ampStore->set(sm::blocks::TweedAmpBlock::middle, middle->load());
+    ampStore->set(sm::blocks::TweedAmpBlock::bass, bass->load());
+    ampStore->set(sm::blocks::TweedAmpBlock::presence, presence->load());
+    cabStore->enabled.store(cabEnabled->load() >= 0.5f);
 }
 
 void SuperModelerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -98,6 +124,13 @@ void SuperModelerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     pushParameters();
     engine.prepare({sampleRate, samplesPerBlock, getTotalNumOutputChannels()});
     setLatencySamples(engine.getLatencySamples());
+
+    // An IR restored with the state before the chain existed goes in now.
+    const juce::ScopedLock lock(impulseLock);
+    if (!userImpulse.samples.empty())
+        if (auto* cab = cabBlock())
+            cab->getCabinet().loadUserImpulse(userImpulse.samples, userImpulse.sampleRate,
+                                              userImpulse.name.toStdString());
 }
 
 void SuperModelerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -157,21 +190,26 @@ juce::String SuperModelerProcessor::loadImpulseFile(const juce::File& file)
 
 void SuperModelerProcessor::applyUserImpulse(UserImpulse ir)
 {
-    engine.getCabinet().loadUserImpulse(ir.samples, ir.sampleRate, ir.name.toStdString());
+    if (auto* cab = cabBlock())
+        cab->getCabinet().loadUserImpulse(ir.samples, ir.sampleRate, ir.name.toStdString());
     const juce::ScopedLock lock(impulseLock);
     userImpulse = std::move(ir);
 }
 
 void SuperModelerProcessor::useBuiltInImpulse()
 {
-    engine.getCabinet().useBuiltIn();
+    if (auto* cab = cabBlock())
+        cab->getCabinet().useBuiltIn();
     const juce::ScopedLock lock(impulseLock);
     userImpulse = {};
 }
 
 juce::String SuperModelerProcessor::getImpulseName() const
 {
-    return juce::String(engine.getCabinet().getImpulseName());
+    if (auto* cab = cabBlock())
+        return juce::String(cab->getCabinet().getImpulseName());
+    const juce::ScopedLock lock(impulseLock);
+    return userImpulse.samples.empty() ? juce::String(sm::dsp::Cabinet::builtInName()) : userImpulse.name;
 }
 
 void SuperModelerProcessor::getStateInformation(juce::MemoryBlock& destData)
