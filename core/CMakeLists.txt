@@ -6,6 +6,7 @@ add_library(sm_core STATIC
     src/ToneStack.cpp
     src/PowerAmp.cpp
     src/TubeAmp.cpp
+    src/GreenDrive.cpp
     src/amps/UsTweedBass.cpp
     src/amps/UsCleanTwin.cpp
     src/amps/BritTopBoost.cpp
@@ -20,7 +21,8 @@ add_library(sm_core STATIC
     src/Chain.cpp
     src/ChainEdit.cpp
     src/Preset.cpp
-    src/blocks/Blocks.cpp)
+    src/blocks/Blocks.cpp
+    src/blocks/Effects.cpp)
 
 target_include_directories(sm_core PUBLIC include)
 target_link_libraries(sm_core PRIVATE nlohmann_json::nlohmann_json)

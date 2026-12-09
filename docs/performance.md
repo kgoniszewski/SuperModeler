@@ -95,6 +95,20 @@ RMS (−106 dB peak) for the Recto and −118 dB RMS for the Twin.
 Next if needed: an eco mode at 2x oversampling (listed in the plan's risks), and SIMD across the
 two paths of a split.
 
+## M3d: compressor, drive and EQ
+
+Measured with `sm_bench --block 64`:
+- Compressor: 0.12 %.
+- Green Drive: 2.4 % (4x oversampled, one Newton solve per sample).
+- Parametric EQ: 0.09 %.
+- The heaviest budget case (compressor, drive, Cali Recto Modern, cab, EQ, delay): 18.6 % on
+  x86. Scaled by the usual ×0.56 for an M1, that is about 10.4 %, just over the 10 % budget.
+- With the US Clean Twin the same chain is about 7 % on an M1.
+
+If the Recto chain must fit too, the next steps are those listed above: an eco mode at 2x
+oversampling, or tabulating the plate-current power law. To confirm on a real Mac, read
+`sm_bench` in the macOS CI job.
+
 ## What was done in M1
 
 1. **Solver tuning.** Newton starts from a linear extrapolation of the last two samples, the step

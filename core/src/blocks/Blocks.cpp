@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "sm/blocks/Blocks.h"
 
+#include "sm/blocks/Effects.h"
+
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -336,12 +338,12 @@ Entry entry()
 const std::vector<Entry>& registry()
 {
     static const std::vector<Entry> entries = [] {
-        std::vector<Entry> v{entry<GateBlock>()};
+        std::vector<Entry> v{entry<GateBlock>(), entry<CompressorBlock>(), entry<GreenDriveBlock>()};
         for (const auto& m : ampModels())
             v.push_back({m.info, [&m](std::shared_ptr<ParameterStore> store) {
                              return std::make_unique<TubeAmpBlock>(m, std::move(store));
                          }});
-        for (auto e : {entry<CabBlock>(), entry<DelayBlock>(), entry<VolumeBlock>()})
+        for (auto e : {entry<CabBlock>(), entry<ParametricEqBlock>(), entry<DelayBlock>(), entry<VolumeBlock>()})
             v.push_back(std::move(e));
         return v;
     }();
