@@ -5,7 +5,10 @@ add_library(sm_core STATIC
     src/LinearCircuit.cpp
     src/ToneStack.cpp
     src/PowerAmp.cpp
-    src/TweedAmp.cpp
+    src/TubeAmp.cpp
+    src/amps/UsTweedBass.cpp
+    src/amps/UsCleanTwin.cpp
+    src/blocks/AmpModels.cpp
     src/FFT.cpp
     src/Convolver.cpp
     src/Cabinet.cpp

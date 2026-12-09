@@ -45,54 +45,46 @@ void GateBlock::process(AudioView audio) noexcept
 
 // ---- Amp -------------------------------------------------------------------------------------
 
-BlockInfo TweedAmpBlock::describe()
+TubeAmpBlock::TubeAmpBlock(const AmpModel& m, std::shared_ptr<ParameterStore> store)
+    : Block(m.info, std::move(store)), model(m)
 {
-    return {"amp.us_tweed_bass",
-            "US Tweed Bass",
-            BlockCategory::Amp,
-            false,
-            {ParameterSpec::knob("volume", "Volume", 3.5f), ParameterSpec::knob("treble", "Treble", 6.0f),
-             ParameterSpec::knob("middle", "Middle", 5.0f), ParameterSpec::knob("bass", "Bass", 5.0f),
-             ParameterSpec::knob("presence", "Presence", 5.0f)}};
 }
 
-TweedAmpBlock::TweedAmpBlock(std::shared_ptr<ParameterStore> store) : Block(describe(), std::move(store)) {}
-
-void TweedAmpBlock::prepare(const ProcessSpec& spec)
+void TubeAmpBlock::prepare(const ProcessSpec& spec)
 {
     oversampler.prepare(2, spec.maxBlockSize); // 4x
-    amp.prepare(spec.sampleRate * oversampler.getFactor());
-    current = {param(volume) * 0.1, param(treble) * 0.1, param(middle) * 0.1, param(bass) * 0.1,
-               param(presence) * 0.1};
-    amp.setControls(current);
+    amp.prepare(spec.sampleRate * oversampler.getFactor(), model.design);
+    current.assign(model.info.parameters.size(), 0.0);
+    updateControls(true);
     reset();
 }
 
-void TweedAmpBlock::reset() noexcept
+void TubeAmpBlock::reset() noexcept
 {
     oversampler.reset();
     amp.reset();
 }
 
-int TweedAmpBlock::getLatencySamples() const noexcept
+int TubeAmpBlock::getLatencySamples() const noexcept
 {
     return static_cast<int>(std::lround(oversampler.getLatencyInSamples()));
 }
 
-void TweedAmpBlock::updateControls() noexcept
+void TubeAmpBlock::updateControls(bool snap) noexcept
 {
-    auto glide = [this](double& value, int index) { value += controlGlide * (param(index) * 0.1 - value); };
-    glide(current.volume, volume);
-    glide(current.treble, treble);
-    glide(current.middle, middle);
-    glide(current.bass, bass);
-    glide(current.presence, presence);
-    amp.setControls(current);
+    const auto& specs = model.info.parameters;
+    for (size_t i = 0; i < current.size(); ++i)
+    {
+        const double target = specs[i].toNormalised(param(static_cast<int>(i)));
+        const bool continuous = specs[i].curve == ParameterCurve::Linear || specs[i].curve == ParameterCurve::Logarithmic;
+        current[i] = snap || !continuous ? target : current[i] + controlGlide * (target - current[i]);
+    }
+    amp.setControls(current, snap);
 }
 
-void TweedAmpBlock::process(AudioView audio) noexcept
+void TubeAmpBlock::process(AudioView audio) noexcept
 {
-    updateControls();
+    updateControls(false);
     float* x = audio.channel(0);
     const int n = audio.numSamples;
     for (int i = 0; i < n; ++i)
@@ -343,8 +335,16 @@ Entry entry()
 
 const std::vector<Entry>& registry()
 {
-    static const std::vector<Entry> entries{entry<GateBlock>(), entry<TweedAmpBlock>(), entry<CabBlock>(),
-                                            entry<DelayBlock>(), entry<VolumeBlock>()};
+    static const std::vector<Entry> entries = [] {
+        std::vector<Entry> v{entry<GateBlock>()};
+        for (const auto& m : ampModels())
+            v.push_back({m.info, [&m](std::shared_ptr<ParameterStore> store) {
+                             return std::make_unique<TubeAmpBlock>(m, std::move(store));
+                         }});
+        for (auto e : {entry<CabBlock>(), entry<DelayBlock>(), entry<VolumeBlock>()})
+            v.push_back(std::move(e));
+        return v;
+    }();
     return entries;
 }
 } // namespace

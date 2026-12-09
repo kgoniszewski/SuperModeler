@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Compare sm::amp::ToneStack with an ngspice AC analysis of the same FMV circuit.
+"""Compare sm::amp::ToneStack with an ngspice AC analysis of the same FMV circuit, for the tone
+stack of every amp model listed in MODELS (component values are read from the model itself).
 
 usage: compare_tone_stack.py <path to sm_tonestack_probe> [--plot out.png]
 """
@@ -25,15 +26,15 @@ SETTINGS = [  # treble, middle, bass
     (1.0, 0.0, 0.0),
 ]
 
-# Must match ToneStackParams defaults and ToneStack::setControls().
-R_SRC, C1, C2, C3, R4, R1, R2, R3, RL = 1.5e3, 250e-12, 20e-9, 20e-9, 56e3, 250e3, 1e6, 25e3, 1e6
+MODELS = ["amp.us_tweed_bass", "amp.us_clean_twin"]
 
 
 def audio_taper(k: float) -> float:
     return (81.0 ** k - 1.0) / 80.0
 
 
-def spice_response(t: float, m: float, b: float, workdir: Path):
+def spice_response(values, t: float, m: float, b: float, workdir: Path):
+    R_SRC, C1, C2, C3, R4, R1, R2, R3, RL = values
     tt = audio_taper(t)
     rv = lambda x: max(x, 1e-3)
     out = workdir / "ac.txt"
@@ -61,8 +62,13 @@ wrdata {out} vdb(w)
     return data[:, 0], data[:, 1]
 
 
-def model_response(probe: str, t: float, m: float, b: float, freqs):
-    res = subprocess.run([probe, str(FS), str(t), str(m), str(b), str(N)], check=True, capture_output=True,
+def model_values(probe: str, model: str):
+    res = subprocess.run([probe, "--values", model], check=True, capture_output=True, text=True)
+    return [float(x) for x in res.stdout.split()]
+
+
+def model_response(probe: str, model: str, t: float, m: float, b: float, freqs):
+    res = subprocess.run([probe, str(FS), str(t), str(m), str(b), str(N), model], check=True, capture_output=True,
                          text=True)
     h = np.array([float(x) for x in res.stdout.split()])
     spectrum = np.fft.rfft(h)
@@ -80,29 +86,35 @@ def main() -> int:
     ok = True
     curves = []
     with tempfile.TemporaryDirectory() as tmp:
-        for t, m, b in SETTINGS:
-            freqs, ref = run = spice_response(t, m, b, Path(tmp))
-            mod = model_response(args.probe, t, m, b, freqs)
-            err = np.max(np.abs(ref - mod))
-            passed = err < TOLERANCE_DB
-            ok &= passed
-            curves.append(((t, m, b), freqs, ref, mod))
-            print(f"treble {t:.1f} mid {m:.1f} bass {b:.1f}: max deviation {err:.3f} dB "
-                  f"({F_LO:.0f} Hz - {F_HI / 1000:.0f} kHz)  {'OK' if passed else 'FAIL'}")
+        for model in MODELS:
+            values = model_values(args.probe, model)
+            print(model)
+            for t, m, b in SETTINGS:
+                freqs, ref = spice_response(values, t, m, b, Path(tmp))
+                mod = model_response(args.probe, model, t, m, b, freqs)
+                err = np.max(np.abs(ref - mod))
+                passed = err < TOLERANCE_DB
+                ok &= passed
+                curves.append((model, (t, m, b), freqs, ref, mod))
+                print(f"  treble {t:.1f} mid {m:.1f} bass {b:.1f}: max deviation {err:.3f} dB "
+                      f"({F_LO:.0f} Hz - {F_HI / 1000:.0f} kHz)  {'OK' if passed else 'FAIL'}")
 
     if args.plot:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
-        fig, ax = plt.subplots(figsize=(8, 4.5))
-        for i, ((t, m, b), f, r, mo) in enumerate(curves):
-            line, = ax.semilogx(f, r, lw=2.5, alpha=0.45, label=f"T{t} M{m} B{b}")
-            ax.semilogx(f, mo, "--", lw=1, color=line.get_color())
-        ax.set_xlabel("Hz")
-        ax.set_ylabel("dB")
-        ax.set_title("FMV tone stack: ngspice (thick) vs ToneStack (dashed)")
-        ax.grid(alpha=0.3, which="both")
-        ax.legend(fontsize=8)
+        fig, axes = plt.subplots(1, len(MODELS), figsize=(6 * len(MODELS), 4.5), squeeze=False)
+        for ax, model in zip(axes[0], MODELS):
+            for name, (t, m, b), f, r, mo in curves:
+                if name != model:
+                    continue
+                line, = ax.semilogx(f, r, lw=2.5, alpha=0.45, label=f"T{t} M{m} B{b}")
+                ax.semilogx(f, mo, "--", lw=1, color=line.get_color())
+            ax.set_xlabel("Hz")
+            ax.set_ylabel("dB")
+            ax.set_title(f"{model}: ngspice (thick) vs ToneStack (dashed)", fontsize=10)
+            ax.grid(alpha=0.3, which="both")
+            ax.legend(fontsize=8)
         fig.tight_layout()
         fig.savefig(args.plot, dpi=120)
 

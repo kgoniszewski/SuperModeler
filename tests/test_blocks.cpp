@@ -122,7 +122,7 @@ TEST_CASE("Delay repeats an impulse after the set time, scaled by mix and feedba
 
 TEST_CASE("Amp block reports the oversampling latency and responds to Volume")
 {
-    sm::blocks::TweedAmpBlock amp;
+    sm::blocks::TubeAmpBlock amp(*sm::blocks::findAmpModel("amp.us_tweed_bass"));
     amp.prepare({48000.0, 256, 1});
     REQUIRE(amp.getLatencySamples() == 47);
 

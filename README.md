@@ -7,10 +7,10 @@ delay, reverb, EQ).
 Amps are modelled as circuits (wave digital filters and grey-box models of tube stages, tone stacks,
 power amps and power supplies) and cabs with impulse responses. **No neural networks or captures.**
 
-> Status: milestone **M2** in progress. The plug-in runs a chain of blocks (noise gate, US Tweed
-> Bass amp, cab IR, digital delay; volume and A/B splits in the engine), with 128 host-automatable
-> controls mapped onto the blocks and the whole chain saved as JSON in the project. The chain editor
-> UI comes next; for now the plug-in shows a generic parameter list.
+> Status: milestone **M3** in progress (more amps and effects). The plug-in runs an editable chain
+> of blocks (noise gate, amps, cab IR, digital delay, volume, A/B splits) with 128 host-automatable
+> controls mapped onto the blocks and the whole chain saved as JSON in the project. Amp models:
+> US Tweed Bass and US Clean Twin; each is a circuit description run by one shared tube-amp engine.
 
 ## Requirements
 
@@ -45,6 +45,7 @@ cmake -S . -B build -DSM_BUILD_PLUGIN=OFF && cmake --build build && ctest --test
 cmake --build build --target sm_render
 ./build/tools/sm_render guitar_di.wav out.wav --input-volts 1.0 --normalize
 ./build/tools/sm_render sine:440 out.wav --volume 0.5 --treble 0.6
+./build/tools/sm_render di.wav twin.wav --model twin --volume 0.6 --bright 1
 python3 tools/make_test_di.py di.wav   # synthetic dry guitar for quick listening tests
 ```
 
