@@ -9,29 +9,31 @@ namespace sm::amp
 namespace
 {
 constexpr int maxIterations = 50;
-// Newton converges quadratically, so once a step is below 1e-4 V the remaining error is orders of
-// magnitude smaller; renders differ from a 1e-9 V tolerance by about -180 dB.
-constexpr double tolerance = 1e-4; // volts
+// Newton converges quadratically: the error left after a step of d volts is of order d^2 / 100 V
+// here, so stopping once a step is below 10 mV leaves about 1 uV. Renders of a DI through the
+// highest-gain model differ from a 1e-9 V tolerance by -133 dB RMS (-106 dB peak).
+constexpr double tolerance = 1e-2; // volts
 
-/** Solves a 3x3 system in place (Cramer's rule is enough at this size). Returns false if singular. */
+/** Solves a 3x3 system through its adjugate (one division). Returns false if singular. */
 bool solve3(const double a[3][3], const double b[3], double x[3]) noexcept
 {
-    const double det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
-                       - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
-                       + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+    const double c00 = a[1][1] * a[2][2] - a[1][2] * a[2][1];
+    const double c01 = a[1][2] * a[2][0] - a[1][0] * a[2][2];
+    const double c02 = a[1][0] * a[2][1] - a[1][1] * a[2][0];
+    const double det = a[0][0] * c00 + a[0][1] * c01 + a[0][2] * c02;
     if (std::abs(det) < 1e-300)
         return false;
 
-    for (int c = 0; c < 3; ++c)
-    {
-        double m[3][3];
-        for (int r = 0; r < 3; ++r)
-            for (int k = 0; k < 3; ++k)
-                m[r][k] = k == c ? b[r] : a[r][k];
-        x[c] = (m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-                + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]))
-               / det;
-    }
+    const double c10 = a[0][2] * a[2][1] - a[0][1] * a[2][2];
+    const double c11 = a[0][0] * a[2][2] - a[0][2] * a[2][0];
+    const double c12 = a[0][1] * a[2][0] - a[0][0] * a[2][1];
+    const double c20 = a[0][1] * a[1][2] - a[0][2] * a[1][1];
+    const double c21 = a[0][2] * a[1][0] - a[0][0] * a[1][2];
+    const double c22 = a[0][0] * a[1][1] - a[0][1] * a[1][0];
+    const double inv = 1.0 / det;
+    x[0] = (c00 * b[0] + c10 * b[1] + c20 * b[2]) * inv;
+    x[1] = (c01 * b[0] + c11 * b[1] + c21 * b[2]) * inv;
+    x[2] = (c02 * b[0] + c12 * b[1] + c22 * b[2]) * inv;
     return true;
 }
 } // namespace
@@ -97,9 +99,24 @@ bool TriodeStage::solve(double vin, double gk, double jk, double gc, double jc, 
         };
 
         double dx[3];
-        const double negF[3] = {-f[0], -f[1], -f[2]};
-        if (!solve3(jac, negF, dx))
-            return false;
+        if (digdg < 1e-12)
+        {
+            // No grid conduction (the usual case): the grid row decouples, leaving a 2x2 system.
+            dx[0] = f[0] / gs;
+            const double b1 = -f[1] - jac[1][0] * dx[0];
+            const double b2 = -f[2] - jac[2][0] * dx[0];
+            const double det = jac[1][1] * jac[2][2] - jac[1][2] * jac[2][1];
+            if (std::abs(det) < 1e-300)
+                return false;
+            dx[1] = (b1 * jac[2][2] - jac[1][2] * b2) / det;
+            dx[2] = (jac[1][1] * b2 - b1 * jac[2][1]) / det;
+        }
+        else
+        {
+            const double negF[3] = {-f[0], -f[1], -f[2]};
+            if (!solve3(jac, negF, dx))
+                return false;
+        }
 
         // Damp large steps: the exponential grid current can overshoot from a far start.
         double maxStep = std::max({std::abs(dx[0]), std::abs(dx[1]), std::abs(dx[2])});
