@@ -28,6 +28,14 @@ sm::BlockInfo infoFor(const std::string& typeId)
     const auto block = sm::blocks::createBlock(typeId);
     return block ? block->getInfo() : sm::BlockInfo{};
 }
+
+/** In blind mode a block is shown by its category only, so a listener can't tell the model. */
+juce::String displayName(const sm::BlockInfo& info, bool blind)
+{
+    if (!blind || info.typeId == sm::blocks::mixerTypeId)
+        return info.name;
+    return sm::toString(info.category);
+}
 } // namespace
 
 // ---- Chain view ------------------------------------------------------------------------------
@@ -37,6 +45,7 @@ class SuperModelerEditor::ChainView final : public juce::Component
 public:
     std::function<void(const Selection&)> onSelect;
     std::function<void(uint32_t, bool)> onToggle;
+    bool blind = false;
 
     void setLayout(const sm::ChainLayout& newLayout, const Selection& sel)
     {
@@ -140,7 +149,7 @@ private:
         const auto info = infoFor(ref.typeId);
         Tile t;
         t.slotId = ref.slotId;
-        t.name = info.name;
+        t.name = displayName(info, blind);
         t.colour = categoryColour(info.category);
         t.enabled = ref.store->enabled.load();
         t.mixer = ref.typeId == sm::blocks::mixerTypeId;
@@ -250,7 +259,7 @@ public:
 
         info = infoFor(ref->typeId);
         store = ref->store;
-        title.setText(info.name, juce::dontSendNotification);
+        title.setText(displayName(info, processor.isBlindMode()), juce::dontSendNotification);
         for (size_t i = 0; i < info.parameters.size(); ++i)
             controls.push_back(makeControl(static_cast<int>(i)));
         refresh();
@@ -473,6 +482,18 @@ SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p) : AudioProcesso
     for (auto* b : {&addButton, &removeButton, &leftButton, &rightButton, &splitButton, &unsplitButton})
         addAndMakeVisible(b);
 
+    loadPresetButton.onClick = [this] { loadPresetFile(); };
+    savePresetButton.onClick = [this] { savePresetFile(); };
+    blindToggle.setToggleState(processor.isBlindMode(), juce::dontSendNotification);
+    blindToggle.setTooltip("Listening tests: show blocks by category only, not by model");
+    blindToggle.onClick = [this] {
+        processor.setBlindMode(blindToggle.getToggleState());
+        rebuild();
+    };
+    for (juce::Component* c : {static_cast<juce::Component*>(&loadPresetButton),
+                               static_cast<juce::Component*>(&savePresetButton), static_cast<juce::Component*>(&blindToggle)})
+        addAndMakeVisible(c);
+
     auto setUpGain = [this](juce::Slider& s, juce::Label& l, juce::RangedAudioParameter& param,
                             std::unique_ptr<juce::SliderParameterAttachment>& attachment) {
         s.setSliderStyle(juce::Slider::LinearHorizontal);
@@ -486,7 +507,7 @@ SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p) : AudioProcesso
     setUpGain(outputSlider, outputLabel, *processor.getOutputGainParameter(), outputAttachment);
 
     setResizable(true, true);
-    setResizeLimits(720, 420, 2400, 1200);
+    setResizeLimits(880, 420, 2400, 1200);
     setSize(960, 480);
     rebuild();
     startTimerHz(15);
@@ -517,11 +538,14 @@ void SuperModelerEditor::resized()
     }
 
     auto bottom = area.removeFromBottom(30);
+    blindToggle.setBounds(bottom.removeFromRight(70).reduced(2));
+    savePresetButton.setBounds(bottom.removeFromRight(110).reduced(2));
+    loadPresetButton.setBounds(bottom.removeFromRight(110).reduced(2));
     inputLabel.setBounds(bottom.removeFromLeft(50));
-    inputSlider.setBounds(bottom.removeFromLeft(260));
-    bottom.removeFromLeft(20);
+    inputSlider.setBounds(bottom.removeFromLeft(220));
+    bottom.removeFromLeft(16);
     outputLabel.setBounds(bottom.removeFromLeft(56));
-    outputSlider.setBounds(bottom.removeFromLeft(260));
+    outputSlider.setBounds(bottom.removeFromLeft(220));
 
     area.removeFromTop(6);
     chainView->setBounds(area.removeFromTop(area.getHeight() / 2));
@@ -539,6 +563,7 @@ void SuperModelerEditor::timerCallback()
 
 void SuperModelerEditor::rebuild()
 {
+    chainView->blind = processor.isBlindMode();
     shownLayoutVersion = processor.getLayoutVersion();
     if (selection.slotId != 0 && sm::chain::findBlock(processor.getLayout(), selection.slotId) == nullptr)
         selection = {};
@@ -630,4 +655,46 @@ void SuperModelerEditor::moveSelected(int direction)
     }
     processor.moveBlock(selection.slotId, to);
     rebuild();
+}
+
+void SuperModelerEditor::loadPresetFile()
+{
+    presetChooser = std::make_unique<juce::FileChooser>("Load a SuperModeler preset", juce::File{}, "*.smpreset;*.json");
+    juce::Component::SafePointer<SuperModelerEditor> safe(this);
+    presetChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                               [safe](const juce::FileChooser& fc) {
+                                   if (safe == nullptr || fc.getResult() == juce::File{})
+                                       return;
+                                   std::string error;
+                                   const auto text = fc.getResult().loadFileAsString().toStdString();
+                                   if (auto preset = sm::fromJson(text, error))
+                                   {
+                                       safe->processor.applyPreset(*preset);
+                                       safe->select({});
+                                   }
+                                   else
+                                       juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                                              "Preset not loaded", error);
+                               });
+}
+
+void SuperModelerEditor::savePresetFile()
+{
+    presetChooser = std::make_unique<juce::FileChooser>("Save the preset", juce::File{}, "*.smpreset");
+    juce::Component::SafePointer<SuperModelerEditor> safe(this);
+    presetChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                   | juce::FileBrowserComponent::warnAboutOverwriting,
+                               [safe](const juce::FileChooser& fc) {
+                                   auto file = fc.getResult();
+                                   if (safe == nullptr || file == juce::File{})
+                                       return;
+                                   if (!file.hasFileExtension("smpreset"))
+                                       file = file.withFileExtension("smpreset");
+                                   auto preset = safe->processor.makePreset();
+                                   preset.name = file.getFileNameWithoutExtension().toStdString();
+                                   if (!file.replaceWithText(sm::toJson(preset)))
+                                       juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                                              "Preset not saved",
+                                                                              "Could not write " + file.getFullPathName());
+                               });
 }

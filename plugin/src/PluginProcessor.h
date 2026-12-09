@@ -78,10 +78,18 @@ public:
     juce::AudioParameterFloat* getInputGainParameter() const noexcept { return inputGain; }
     juce::AudioParameterFloat* getOutputGainParameter() const noexcept { return outputGain; }
 
+    /**
+     * Blind mode, for listening tests: the editor shows each block by its category only ("Amp",
+     * "Drive"...), never by its model name. Message thread; not saved in presets.
+     */
+    bool isBlindMode() const noexcept { return blindMode; }
+    void setBlindMode(bool on) noexcept { blindMode = on; }
+
     /** Bumped on every structural change, so editors know to rebuild. */
     int getLayoutVersion() const noexcept { return layoutVersion; }
 
 private:
+    bool blindMode = false;
     void timerCallback() override;
     void layoutChanged(bool autoAssignNew);
     void applyImpulses();

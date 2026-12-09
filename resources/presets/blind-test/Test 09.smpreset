@@ -1,0 +1,49 @@
+{
+ "automation": [],
+ "chain": [
+  {
+   "enabled": true,
+   "params": {
+    "threshold": -70.0
+   },
+   "slot": 1,
+   "type": "dyn.noise_gate"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "drive": 2.0,
+    "level": 8.0,
+    "tone": 6.0
+   },
+   "slot": 2,
+   "type": "drive.green"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "bass": 5.0,
+    "gain": 8.0,
+    "master": 5.0,
+    "middle": 5.0,
+    "presence": 5.0,
+    "treble": 6.0
+   },
+   "slot": 3,
+   "type": "amp.brit_800"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "level": 0.0
+   },
+   "slot": 4,
+   "type": "cab.ir"
+  }
+ ],
+ "format": "supermodeler-preset",
+ "input_gain_db": 0.0,
+ "name": "Test 09",
+ "output_gain_db": -7.099999904632568,
+ "version": 1
+}

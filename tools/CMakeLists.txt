@@ -14,3 +14,6 @@ target_link_libraries(sm_tonestack_probe PRIVATE sm_core)
 
 add_executable(sm_bench bench.cpp)
 target_link_libraries(sm_bench PRIVATE sm_core)
+
+add_executable(sm_blind_presets blind_presets.cpp)
+target_link_libraries(sm_blind_presets PRIVATE sm_core)

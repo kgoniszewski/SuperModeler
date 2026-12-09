@@ -1,0 +1,38 @@
+{
+ "automation": [],
+ "chain": [
+  {
+   "enabled": true,
+   "params": {
+    "threshold": -70.0
+   },
+   "slot": 1,
+   "type": "dyn.noise_gate"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "bass": 4.0,
+    "bright": 0.0,
+    "middle": 5.0,
+    "treble": 6.0,
+    "volume": 6.5
+   },
+   "slot": 2,
+   "type": "amp.us_clean_twin"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "level": 0.0
+   },
+   "slot": 3,
+   "type": "cab.ir"
+  }
+ ],
+ "format": "supermodeler-preset",
+ "input_gain_db": 0.0,
+ "name": "Test 06",
+ "output_gain_db": 1.7000000476837158,
+ "version": 1
+}
