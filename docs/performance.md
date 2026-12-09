@@ -61,6 +61,40 @@ budget with no effects yet. The next optimisation candidates, in order: a cheape
 power-amp transfer (two tanh per iteration now), the plate-current table, and 2x instead of 4x
 oversampling for the clean models.
 
+## M3f: CPU pass
+
+x86 container, block 128, `sm_bench --seconds 20`:
+
+| Chain (gate + amp + cab) | Before M3f | After M3f |
+| --- | --- | --- |
+| US Clean Twin | 13.0 % | 7.5 % |
+| US Tweed Bass | 13.5 % | 9.6 % |
+| Brit Top Boost | 18.3 % | 12.2 % |
+| Brit 800 | 17.4 % | 11.1 % |
+| Cali Recto Modern | 23.5 % | 16.6 % |
+
+With the M1 ratio between this container and the Mac mini (about 0.56), that is roughly 4 % (Twin)
+to 9 % (Recto) on Apple Silicon for amp and cab.
+
+1. **Oversampler**: uses the half-band structure (the odd upsampling phase is a delayed copy of the
+   input; downsampling needs 16 symmetric pairs plus the centre tap), with contiguous history
+   windows instead of a modulo per tap. 1.8 % → 0.3–0.4 %, output identical to float precision.
+2. **Linear circuits** (tone stacks, pot networks): the solved system is kept in state-space form
+   over the capacitor states, so a sample costs O(c²) for c capacitors instead of O(n²) over all
+   nodes plus index lookups.
+3. **Triode stages**: Newton stops at a 10 mV step (error left of order 1 µV); when the grid does
+   not conduct, the grid equation decouples and a 2x2 system is solved instead of 3x3. Mean
+   iterations 1.5–1.9 instead of 2.0–2.2.
+4. **Power amp**: the feedback solve stops at a 1e-3 step (error of order 1e-7 of full power); with
+   no feedback (Brit Top Boost) there is nothing to solve. Mean iterations 1.7 instead of 2.2.
+
+Checks: all golden tests unchanged within their tolerance, ngspice comparisons unchanged (triode
+0.011–0.128 % RMS, tone stacks below 0.01 dB), DI renders differ from before the pass by −133 dB
+RMS (−106 dB peak) for the Recto and −118 dB RMS for the Twin.
+
+Next if needed: an eco mode at 2x oversampling (listed in the plan's risks), and SIMD across the
+two paths of a split.
+
 ## What was done in M1
 
 1. **Solver tuning.** Newton starts from a linear extrapolation of the last two samples, the step

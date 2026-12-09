@@ -69,6 +69,9 @@ private:
     /** Phase inverter, output tubes and plate saturation, for a drive voltage at the PI input. */
     double transfer(double drive, double& derivative) const noexcept;
 
+    /** Presence filter, sag and output filters, after the output sample is known. */
+    double finish(double out) noexcept;
+
     double tubeCurrentExact(double grid) const noexcept
     {
         const double x = (grid + p.cutoffVolts) / p.kneeVolts;

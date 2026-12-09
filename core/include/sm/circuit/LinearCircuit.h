@@ -11,7 +11,9 @@ namespace sm::circuit
  * with trapezoidal capacitor companions (equivalent to the bilinear transform).
  *
  * Node 0 is ground. Build the circuit once, then call prepare(). Resistors can be changed later
- * (pots); the system matrix is re-inverted lazily on the next sample. Per-sample cost is O(n^2).
+ * (pots); the system is re-solved lazily on the next sample. The solved system is kept in
+ * state-space form over the capacitor states, so a sample costs O(c^2) for c capacitors, plus O(c)
+ * per node read, whatever the number of nodes.
  */
 class LinearCircuit
 {
@@ -41,7 +43,7 @@ private:
     struct Capacitor
     {
         int a, b;
-        double c, g = 0.0, j = 0.0; // companion conductance and history current
+        double c, g = 0.0; // capacitance and companion conductance
     };
 
     void rebuild() noexcept;
@@ -58,7 +60,12 @@ private:
     std::vector<double> gInverse;  // numUnknowns^2
     std::vector<double> workMatrix; // numUnknowns^2, scratch for rebuild()
     std::vector<double> gToInput;  // coupling of each row to the input node
-    std::vector<double> rhs, solution;
+    // State space over the capacitor history currents j (c of them):
+    //   node voltage v_r = nodeFromInput[r] * u + nodeFromState[r] . j
+    //   j' = stateFromState * j + stateFromInput * u
+    std::vector<double> nodeFromInput, nodeFromState; // numUnknowns, numUnknowns x c
+    std::vector<double> stateFromState, stateFromInput; // c x c, c
+    std::vector<double> state, previousState;           // c
     double lastInput = 0.0;
     bool dirty = true;
 };

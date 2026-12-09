@@ -89,6 +89,17 @@ double PowerAmp::processSample(double vin) noexcept
 
     // Solve out = transfer(vin - k * out - j). The right side falls as out rises, so the root is
     // unique; Newton from the previous sample, falling back to bisection if a step overshoots.
+    if (p.feedbackVolts <= 0.0)
+    {
+        // No feedback: nothing to solve.
+        double slope = 0.0;
+        const double direct = transfer(vin - j, slope);
+        previousOut = lastOut;
+        lastOut = direct;
+        lastIterations = 1;
+        return finish(direct);
+    }
+
     // Start from the previous two outputs extrapolated, clamped into the bracket.
     double lo = -supplyRatio, hi = supplyRatio;
     double out = std::clamp(2.0 * lastOut - previousOut, lo, hi);
@@ -107,13 +118,19 @@ double PowerAmp::processSample(double vin) noexcept
         if (next < lo || next > hi)
             next = 0.5 * (lo + hi);
         out = next;
-        // Newton converges quadratically: after a step this small the error is below 1e-10.
-        if (std::abs(step) < 1e-5)
+        // Newton converges quadratically: after a step this small the error is of order 1e-7 of
+        // full power (about -140 dB).
+        if (std::abs(step) < 1e-3)
             break;
     }
     lastIterations = iteration + 1;
     lastOut = out;
-    presenceState = (1.0 - c) * out + c * presenceState;
+    return finish(out);
+}
+
+double PowerAmp::finish(double out) noexcept
+{
+    presenceState = (1.0 - presenceCoeff) * out + presenceCoeff * presenceState;
 
     // Sag: the supply drops with the average current draw.
     const double draw = std::abs(out);

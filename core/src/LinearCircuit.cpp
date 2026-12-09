@@ -23,8 +23,6 @@ LinearCircuit::LinearCircuit(int nodes, int input) : numNodes(nodes), inputNode(
     gInverse.assign(u * u, 0.0);
     workMatrix.assign(u * u, 0.0);
     gToInput.assign(u, 0.0);
-    rhs.assign(u, 0.0);
-    solution.assign(u, 0.0);
 }
 
 int LinearCircuit::addResistor(int a, int b, double ohms)
@@ -56,15 +54,21 @@ void LinearCircuit::prepare(double sampleRate)
     fs = sampleRate;
     for (auto& c : capacitors)
         c.g = 2.0 * c.c * fs;
+    const auto u = static_cast<size_t>(numUnknowns), c = capacitors.size();
+    nodeFromInput.assign(u, 0.0);
+    nodeFromState.assign(u * c, 0.0);
+    stateFromState.assign(c * c, 0.0);
+    stateFromInput.assign(c, 0.0);
+    state.assign(c, 0.0);
+    previousState.assign(c, 0.0);
     dirty = true;
     reset();
 }
 
 void LinearCircuit::reset() noexcept
 {
-    for (auto& c : capacitors)
-        c.j = 0.0;
-    std::fill(solution.begin(), solution.end(), 0.0);
+    std::fill(state.begin(), state.end(), 0.0);
+    std::fill(previousState.begin(), previousState.end(), 0.0);
     lastInput = 0.0;
 }
 
@@ -137,6 +141,60 @@ void LinearCircuit::rebuild() noexcept
             }
         }
     }
+
+    // Node voltages from the input and from each capacitor's history current (it flows into node a
+    // and out of node b).
+    const auto c = capacitors.size();
+    for (int r = 0; r < n; ++r)
+    {
+        const double* row = inv.data() + static_cast<size_t>(r * n);
+        double fromInput = 0.0;
+        for (int k = 0; k < n; ++k)
+            fromInput += row[k] * gToInput[static_cast<size_t>(k)];
+        nodeFromInput[static_cast<size_t>(r)] = fromInput;
+        for (size_t m = 0; m < c; ++m)
+        {
+            const auto& cap = capacitors[m];
+            const int ra = cap.a > 0 ? unknownIndex[static_cast<size_t>(cap.a)] : -1;
+            const int rb = cap.b > 0 ? unknownIndex[static_cast<size_t>(cap.b)] : -1;
+            double v = 0.0;
+            if (ra >= 0)
+                v += row[ra];
+            if (rb >= 0)
+                v -= row[rb];
+            nodeFromState[static_cast<size_t>(r) * c + m] = v;
+        }
+    }
+
+    // Trapezoidal update j' = 2 g (v_a - v_b) - j, written in terms of the state.
+    auto terminal = [&](int node, size_t m, double& fromInput) {
+        // Contribution of a node's voltage to the state coefficient m; fromInput collects the
+        // input term.
+        if (node == 0)
+            return 0.0;
+        if (node == inputNode)
+        {
+            fromInput = 1.0;
+            return 0.0;
+        }
+        const auto r = static_cast<size_t>(unknownIndex[static_cast<size_t>(node)]);
+        fromInput = nodeFromInput[r];
+        return nodeFromState[r * c + m];
+    };
+    for (size_t k = 0; k < c; ++k)
+    {
+        const auto& cap = capacitors[k];
+        double inputA = 0.0, inputB = 0.0;
+        for (size_t m = 0; m < c; ++m)
+        {
+            const double va = terminal(cap.a, m, inputA);
+            const double vb = terminal(cap.b, m, inputB);
+            stateFromState[k * c + m] = 2.0 * cap.g * (va - vb) - (k == m ? 1.0 : 0.0);
+        }
+        if (c == 0)
+            break;
+        stateFromInput[k] = 2.0 * cap.g * (inputA - inputB);
+    }
     dirty = false;
 }
 
@@ -146,7 +204,13 @@ double LinearCircuit::voltageOf(int node, double vin) const noexcept
         return 0.0;
     if (node == inputNode)
         return vin;
-    return solution[static_cast<size_t>(unknownIndex[static_cast<size_t>(node)])];
+    const auto r = static_cast<size_t>(unknownIndex[static_cast<size_t>(node)]);
+    const size_t c = previousState.size();
+    double v = nodeFromInput[r] * vin;
+    const double* coeffs = nodeFromState.data() + r * c;
+    for (size_t m = 0; m < c; ++m)
+        v += coeffs[m] * previousState[m];
+    return v;
 }
 
 void LinearCircuit::processSample(double vin) noexcept
@@ -154,35 +218,16 @@ void LinearCircuit::processSample(double vin) noexcept
     if (dirty)
         rebuild();
 
-    const int n = numUnknowns;
-    for (int i = 0; i < n; ++i)
-        rhs[static_cast<size_t>(i)] = gToInput[static_cast<size_t>(i)] * vin;
-
-    // Capacitor history currents: current J flows into node a and out of node b.
-    for (const auto& c : capacitors)
+    // The node voltages of this sample depend on the states before the update.
+    const size_t c = state.size();
+    std::copy(state.begin(), state.end(), previousState.begin());
+    for (size_t k = 0; k < c; ++k)
     {
-        const int ra = c.a > 0 ? unknownIndex[static_cast<size_t>(c.a)] : -1;
-        const int rb = c.b > 0 ? unknownIndex[static_cast<size_t>(c.b)] : -1;
-        if (ra >= 0)
-            rhs[static_cast<size_t>(ra)] += c.j;
-        if (rb >= 0)
-            rhs[static_cast<size_t>(rb)] -= c.j;
-    }
-
-    for (int i = 0; i < n; ++i)
-    {
-        double acc = 0.0;
-        const double* row = gInverse.data() + static_cast<size_t>(i * n);
-        for (int k = 0; k < n; ++k)
-            acc += row[k] * rhs[static_cast<size_t>(k)];
-        solution[static_cast<size_t>(i)] = acc;
-    }
-
-    // Trapezoidal update: i = g v - j, then j' = g v + i = 2 g v - j.
-    for (auto& c : capacitors)
-    {
-        const double v = voltageOf(c.a, vin) - voltageOf(c.b, vin);
-        c.j = 2.0 * c.g * v - c.j;
+        const double* row = stateFromState.data() + k * c;
+        double next = stateFromInput[k] * vin;
+        for (size_t m = 0; m < c; ++m)
+            next += row[m] * previousState[m];
+        state[k] = next;
     }
     lastInput = vin;
 }
