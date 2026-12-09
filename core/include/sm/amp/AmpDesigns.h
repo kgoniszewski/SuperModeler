@@ -17,4 +17,10 @@ AmpDesign usTweedBass();
 /** Controls: volume, treble, middle, bass, bright. */
 AmpDesign usCleanTwin();
 
+/** Controls: volume, treble, bass, cut. */
+AmpDesign britTopBoost();
+
+/** Controls: gain (preamp volume), treble, middle, bass, presence, master. */
+AmpDesign brit800();
+
 } // namespace sm::amp::designs

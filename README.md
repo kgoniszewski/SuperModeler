@@ -10,7 +10,7 @@ power amps and power supplies) and cabs with impulse responses. **No neural netw
 > Status: milestone **M3** in progress (more amps and effects). The plug-in runs an editable chain
 > of blocks (noise gate, amps, cab IR, digital delay, volume, A/B splits) with 128 host-automatable
 > controls mapped onto the blocks and the whole chain saved as JSON in the project. Amp models:
-> US Tweed Bass and US Clean Twin; each is a circuit description run by one shared tube-amp engine.
+> US Tweed Bass, US Clean Twin, Brit Top Boost and Brit 800; each is a circuit description run by one shared tube-amp engine.
 
 ## Requirements
 

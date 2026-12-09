@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -171,9 +172,9 @@ std::pair<double, double> render(const sm::amp::AmpDesign& design, std::vector<d
 
 TEST_CASE("Amp models match their golden output")
 {
-    // 220 Hz sine at 0.3 V. Recorded when each model was tuned; a change here changes the sound,
-    // so update the values only on purpose. The tolerance allows for floating-point contraction
-    // differences between compilers and CPUs.
+    // 220 Hz sine at 0.3 V; the first knob (volume or gain) varies, the others are fixed. Recorded
+    // when each model was tuned: a change here changes the sound, so update the values only on
+    // purpose. The tolerance allows for floating-point contraction differences between compilers.
     struct Golden
     {
         const char* model;
@@ -184,10 +185,37 @@ TEST_CASE("Amp models match their golden output")
                             Golden{"tweed", 0.9, 0.8041546848, 0.2384003281},
                             Golden{"twin", 0.2, 0.05580266107, 0.0001143421812},
                             Golden{"twin", 0.5, 0.3015604821, 0.004196194921},
-                            Golden{"twin", 0.9, 0.8559584638, 0.2788829675});
-    const bool tweed = std::string_view(g.model) == "tweed";
-    const auto [rms, third] = tweed ? render(sm::amp::designs::usTweedBass(), {g.volume, 0.7, 0.3, 0.6, 0.8}, 0.3)
-                                    : render(sm::amp::designs::usCleanTwin(), {g.volume, 0.6, 0.5, 0.4, 1.0}, 0.3);
+                            Golden{"twin", 0.9, 0.8559584638, 0.2788829675},
+                            Golden{"topboost", 0.2, 0.7050369713, -0.1002667508},
+                            Golden{"topboost", 0.5, 0.8001078034, -0.1962266257},
+                            Golden{"topboost", 0.9, 0.8086211409, -0.2626476607},
+                            Golden{"800", 0.2, 0.2916986382, 0.002405845648},
+                            Golden{"800", 0.5, 0.550714613, 0.006792551929},
+                            Golden{"800", 0.9, 0.5856174851, -0.03187977074});
+    const std::string_view name = g.model;
+    sm::amp::AmpDesign design;
+    std::vector<double> knobs;
+    if (name == "tweed")
+    {
+        design = sm::amp::designs::usTweedBass();
+        knobs = {g.volume, 0.7, 0.3, 0.6, 0.8};
+    }
+    else if (name == "twin")
+    {
+        design = sm::amp::designs::usCleanTwin();
+        knobs = {g.volume, 0.6, 0.5, 0.4, 1.0};
+    }
+    else if (name == "topboost")
+    {
+        design = sm::amp::designs::britTopBoost();
+        knobs = {g.volume, 0.6, 0.5, 0.3};
+    }
+    else
+    {
+        design = sm::amp::designs::brit800();
+        knobs = {g.volume, 0.6, 0.5, 0.5, 0.5, 0.5};
+    }
+    const auto [rms, third] = render(design, knobs, 0.3);
     INFO(g.model << " volume " << g.volume);
     REQUIRE_THAT(rms, WithinRel(g.rms, 1e-4));
     REQUIRE_THAT(third, WithinRel(g.third, 1e-3) || WithinAbs(g.third, 1e-6));
@@ -226,4 +254,35 @@ TEST_CASE("US Clean Twin bright switch lifts highs at low volume only")
     REQUIRE(lowGain > 1.5);
     REQUIRE_THAT(fullGain, WithinAbs(1.0, 0.05));
     REQUIRE_THAT(level(0.3, 1.0, 100.0) / level(0.3, 0.0, 100.0), WithinAbs(1.0, 0.05));
+}
+
+TEST_CASE("Brit Top Boost: Cut darkens, Treble brightens")
+{
+    auto level = [](std::vector<double> knobs, double freq) {
+        constexpr double fs = 192000.0;
+        sm::amp::TubeAmp a;
+        a.setControls(knobs);
+        a.prepare(fs, sm::amp::designs::britTopBoost());
+        return sinePeak([&](double x) { return a.processSample(x); }, 0.002, freq, fs, 0.2);
+    };
+    // Low input and volume: the measurement stays in the linear range.
+    const double cutRatio = level({0.2, 0.6, 0.5, 1.0}, 3000.0) / level({0.2, 0.6, 0.5, 0.0}, 3000.0);
+    const double trebleRatio = level({0.2, 1.0, 0.5, 0.3}, 3000.0) / level({0.2, 0.2, 0.5, 0.3}, 3000.0);
+    INFO("cut " << cutRatio << ", treble " << trebleRatio);
+    REQUIRE(cutRatio < 0.5);
+    REQUIRE(trebleRatio > 2.0);
+}
+
+TEST_CASE("Brit 800: Gain adds distortion, Master adds level")
+{
+    auto measure = [](double gain, double master) {
+        const auto [rms, third] = render(sm::amp::designs::brit800(), {gain, 0.6, 0.5, 0.5, 0.5, master}, 0.1);
+        return std::pair{rms, std::abs(third) / (rms * std::sqrt(2.0))};
+    };
+    const auto [lowRms, lowThird] = measure(0.2, 0.3);
+    const auto [highRms, highThird] = measure(1.0, 0.3);
+    const auto [loudRms, loudThird] = measure(0.2, 0.8);
+    INFO("3rd harmonic: gain 2 " << lowThird << ", gain 10 " << highThird);
+    REQUIRE(highThird > 3.0 * lowThird);
+    REQUIRE(loudRms > 2.0 * lowRms);
 }

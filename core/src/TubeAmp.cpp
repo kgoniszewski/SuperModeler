@@ -37,6 +37,11 @@ void forEachRef(const AmpDesign& d, F&& f)
             f(t->middle);
             f(t->bass);
         }
+        else if (const auto* n = std::get_if<AmpDesign::Network>(&e))
+        {
+            for (const auto& part : n->parts)
+                f(part.control);
+        }
     }
 }
 } // namespace
@@ -54,6 +59,7 @@ void TubeAmp::prepare(double sampleRate, const AmpDesign& d)
     toneDesigns.clear();
     followers.clear();
     gains.clear();
+    networks.clear();
 
     int numControls = 0;
     forEachRef(design, [&](const ControlRef& r) { numControls = std::max(numControls, r.control + 1); });
@@ -92,6 +98,13 @@ void TubeAmp::prepare(double sampleRate, const AmpDesign& d)
             slots.push_back({Kind::gain, static_cast<int>(gains.size())});
             gains.push_back(g->factor);
         }
+        else if (const auto* n = std::get_if<AmpDesign::Network>(&e))
+        {
+            slots.push_back({Kind::network, static_cast<int>(networks.size())});
+            auto& net = networks.emplace_back();
+            net.design = *n;
+            prepareNetwork(net);
+        }
     }
 
     power.prepare(fs, design.power);
@@ -116,6 +129,47 @@ void TubeAmp::preparePot(PotState& pot)
     pot.circuit.prepare(fs);
 }
 
+void TubeAmp::prepareNetwork(NetworkState& net)
+{
+    using K = AmpDesign::Network::Kind;
+    const auto& d = net.design;
+    net.circuit = circuit::LinearCircuit(d.numNodes, d.input);
+    net.resistorIndex.assign(d.parts.size(), -1);
+    for (size_t i = 0; i < d.parts.size(); ++i)
+    {
+        const auto& part = d.parts[i];
+        if (part.kind == K::capacitor)
+            net.circuit.addCapacitor(part.a, part.b, part.value);
+        else
+            net.resistorIndex[i] = net.circuit.addResistor(part.a, part.b, part.value);
+    }
+    net.circuit.prepare(fs);
+}
+
+void TubeAmp::setNetwork(NetworkState& net) noexcept
+{
+    using K = AmpDesign::Network::Kind;
+    const auto& parts = net.design.parts;
+    for (size_t i = 0; i < parts.size(); ++i)
+    {
+        const auto& part = parts[i];
+        if (part.kind == K::capacitor || part.kind == K::resistor)
+            continue;
+        const double position = std::clamp(value(part.control), 0.0, 1.0);
+        const double t = part.taper == AmpDesign::Network::Taper::audio ? ToneStack::audioTaper(position) : position;
+        double ohms = part.value;
+        switch (part.kind)
+        {
+        case K::potTop: ohms = (1.0 - t) * part.value; break;
+        case K::potBottom:
+        case K::rheostat: ohms = t * part.value; break;
+        case K::switched: ohms = position > 0.5 ? part.value : brightOff; break;
+        default: break;
+        }
+        net.circuit.setResistance(net.resistorIndex[i], ohms);
+    }
+}
+
 void TubeAmp::reset() noexcept
 {
     for (auto& s : stages)
@@ -125,6 +179,8 @@ void TubeAmp::reset() noexcept
     for (auto& p : pots)
         if (p.useCircuit)
             p.circuit.reset();
+    for (auto& n : networks)
+        n.circuit.reset();
     power.reset();
 }
 
@@ -153,6 +209,8 @@ void TubeAmp::setControls(std::span<const double> values, bool snap) noexcept
         const auto& t = toneDesigns[i];
         tones[i].setControls(value(t.treble), value(t.middle), value(t.bass));
     }
+    for (auto& net : networks)
+        setNetwork(net);
     power.setPresence(value(design.presence));
 }
 
@@ -227,6 +285,10 @@ double TubeAmp::processSample(double vin) noexcept
         case Kind::tone: x = tones[i].processSample(x); break;
         case Kind::follower: x = follower(followers[i], x); break;
         case Kind::gain: x *= gains[i]; break;
+        case Kind::network:
+            networks[i].circuit.processSample(x);
+            x = networks[i].circuit.nodeVoltage(networks[i].design.output);
+            break;
         }
     }
     return power.processSample(x);

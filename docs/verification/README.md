@@ -29,8 +29,8 @@ python3 tools/spice/compare_triode_stage.py build/tools/sm_stage_probe --plot st
 
 Impulse response of the model at 192 kHz against an ngspice AC analysis, 30 Hz to 8 kHz, at six knob
 settings, for the tone stack of each amp model (component values are read from the model, so the
-check covers exactly what the plug-in runs). Largest deviation: 0.007 dB (US Tweed Bass) and
-0.005 dB (US Clean Twin).
+check covers exactly what the plug-in runs). Largest deviation: 0.007 dB (US Tweed Bass),
+0.005 dB (US Clean Twin) and 0.003 dB (Brit 800).
 
 ![ToneStack vs ngspice](tone_stack_ngspice.png)
 

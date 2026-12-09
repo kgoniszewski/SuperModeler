@@ -8,6 +8,8 @@ add_library(sm_core STATIC
     src/TubeAmp.cpp
     src/amps/UsTweedBass.cpp
     src/amps/UsCleanTwin.cpp
+    src/amps/BritTopBoost.cpp
+    src/amps/Brit800.cpp
     src/blocks/AmpModels.cpp
     src/FFT.cpp
     src/Convolver.cpp
