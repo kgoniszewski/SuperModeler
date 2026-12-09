@@ -7,9 +7,10 @@ delay, reverb, EQ).
 Amps are modelled as circuits (wave digital filters and grey-box models of tube stages, tone stacks,
 power amps and power supplies) and cabs with impulse responses. **No neural networks or captures.**
 
-> Status: milestone **M1** in progress. The plug-in runs one amp model (US Tweed Bass) with a noise
-> gate and a cabinet: a built-in synthetic 4x10 open-back IR, or any WAV/AIFF/FLAC IR you load
-> ("Load IR..."). A loaded IR is saved inside the project, so it does not need the file afterwards.
+> Status: milestone **M2** in progress. The plug-in runs a chain of blocks (noise gate, US Tweed
+> Bass amp, cab IR, digital delay; volume and A/B splits in the engine), with 128 host-automatable
+> controls mapped onto the blocks and the whole chain saved as JSON in the project. The chain editor
+> UI comes next; for now the plug-in shows a generic parameter list.
 
 ## Requirements
 

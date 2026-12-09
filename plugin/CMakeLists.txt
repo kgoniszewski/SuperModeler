@@ -24,7 +24,8 @@ juce_add_plugin(SuperModeler
 
 target_sources(SuperModeler PRIVATE
     src/PluginProcessor.cpp
-    src/PluginEditor.cpp)
+    src/PluginEditor.cpp
+    src/AssignableParameter.cpp)
 
 target_compile_definitions(SuperModeler PUBLIC
     JUCE_WEB_BROWSER=0
@@ -40,3 +41,14 @@ target_link_libraries(SuperModeler
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# Tests of the plug-in shell (state, migration, host controls), linked against the shared code.
+if(SM_BUILD_TESTS)
+    add_executable(sm_plugin_tests tests/test_plugin_state.cpp)
+    target_link_libraries(sm_plugin_tests PRIVATE SuperModeler sm_core Catch2::Catch2WithMain)
+    # The shared code keeps JUCE's headers and settings private; the test sees the same ones.
+    target_include_directories(sm_plugin_tests PRIVATE $<TARGET_PROPERTY:SuperModeler,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(sm_plugin_tests PRIVATE $<TARGET_PROPERTY:SuperModeler,COMPILE_DEFINITIONS>)
+    target_compile_features(sm_plugin_tests PRIVATE cxx_std_20)
+    catch_discover_tests(sm_plugin_tests DISCOVERY_MODE PRE_TEST)
+endif()

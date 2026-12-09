@@ -20,6 +20,8 @@ public:
 private:
     void timerCallback() override;
     void chooseImpulseFile();
+    /** The first cab block of the chain, or 0. */
+    uint32_t cabSlot() const;
 
     SuperModelerProcessor& processor;
     juce::GenericAudioProcessorEditor parameterEditor;
