@@ -26,7 +26,7 @@ SETTINGS = [  # treble, middle, bass
     (1.0, 0.0, 0.0),
 ]
 
-MODELS = ["amp.us_tweed_bass", "amp.us_clean_twin", "amp.brit_800"]
+MODELS = ["amp.us_tweed_bass", "amp.us_clean_twin", "amp.brit_800", "amp.cali_recto_modern"]
 
 
 def audio_taper(k: float) -> float:

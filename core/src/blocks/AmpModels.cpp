@@ -40,6 +40,15 @@ const std::vector<AmpModel>& ampModels()
            ParameterSpec::knob("middle", "Middle", 5.0f), ParameterSpec::knob("bass", "Bass", 5.0f),
            ParameterSpec::knob("presence", "Presence", 5.0f), ParameterSpec::knob("master", "Master", 5.0f)}},
          amp::designs::brit800()},
+        {{"amp.cali_recto_modern",
+          "Cali Recto Modern",
+          BlockCategory::Amp,
+          false,
+          {ParameterSpec::knob("gain", "Gain", 6.0f), ParameterSpec::knob("treble", "Treble", 6.0f),
+           ParameterSpec::knob("middle", "Middle", 4.0f), ParameterSpec::knob("bass", "Bass", 6.0f),
+           ParameterSpec::knob("presence", "Presence", 5.0f), ParameterSpec::knob("master", "Master", 4.0f),
+           ParameterSpec::toggle("tube_rectifier", "Tube Rectifier", false)}},
+         amp::designs::caliRectoModern()},
     };
     return models;
 }

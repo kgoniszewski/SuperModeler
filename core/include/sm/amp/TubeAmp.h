@@ -111,6 +111,10 @@ struct AmpDesign
     std::vector<Element> preamp;
     PowerAmpParams power;
     ControlRef presence = ControlRef::constant(0.0);
+
+    /** Rectifier switch: above 0.5 adds tubeRectifierSag to the power section's sag. */
+    ControlRef tubeRectifier = ControlRef::constant(0.0);
+    double tubeRectifierSag = 0.0;
 };
 
 /** Runs an AmpDesign. Allocates only in prepare(). */

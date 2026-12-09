@@ -23,4 +23,7 @@ AmpDesign britTopBoost();
 /** Controls: gain (preamp volume), treble, middle, bass, presence, master. */
 AmpDesign brit800();
 
+/** Controls: gain, treble, middle, bass, presence, master, tube rectifier (switch). */
+AmpDesign caliRectoModern();
+
 } // namespace sm::amp::designs
