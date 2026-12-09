@@ -49,31 +49,71 @@ void PowerAmp::prepare(double sampleRate, const PowerAmpParams& params)
 
 void PowerAmp::reset() noexcept
 {
-    presenceState = lastOut = sagEnvelope = 0.0;
+    presenceState = lastOut = previousOut = sagEnvelope = 0.0;
     supplyRatio = 1.0;
     for (auto* b : {&lowCut, &resonance, &highCut})
         b->s1 = b->s2 = 0.0;
 }
 
-double PowerAmp::processSample(double vin) noexcept
+double PowerAmp::transfer(double drive, double& derivative) const noexcept
 {
-    // Feedback from the previous output sample; presence low-passes it, so highs get less feedback.
-    presenceState = (1.0 - presenceCoeff) * lastOut + presenceCoeff * presenceState;
-    const double highs = lastOut - presenceState;
-    const double feedback = p.feedbackVolts * (lastOut - presenceAmount * highs);
-
     // Phase inverter: gain, then soft limit of each output swing.
-    const double piOut = p.phaseInverterSwing * std::tanh(p.phaseInverterGain * (vin - feedback) / p.phaseInverterSwing);
+    const double g = p.phaseInverterGain / p.phaseInverterSwing;
+    const double t = std::tanh(g * drive);
+    const double piOut = p.phaseInverterSwing * t;
+    const double dPi = p.phaseInverterGain * (1.0 - t * t);
 
     // Output tubes in push-pull around the bias point.
-    const double i1 = tubeCurrent(piOut - p.biasVolts);
-    const double i2 = tubeCurrent(-piOut - p.biasVolts);
+    const auto [i1, d1] = tubeCurrentWithDerivative(piOut - p.biasVolts);
+    const auto [i2, d2] = tubeCurrentWithDerivative(-piOut - p.biasVolts);
     const double raw = (i1 - i2) / fullScale;
+    const double dRaw = (d1 + d2) / fullScale * dPi;
 
     // Plate saturation: headroom follows the (sagging) supply.
     const double headroom = supplyRatio;
-    const double out = headroom * std::tanh(raw / headroom);
+    const double s = std::tanh(raw / headroom);
+    derivative = (1.0 - s * s) * dRaw;
+    return headroom * s;
+}
+
+double PowerAmp::processSample(double vin) noexcept
+{
+    // Global negative feedback, solved within the sample (a one-sample-late feedback loop is
+    // unstable at these loop gains and oscillates at Nyquist). Presence low-passes the fed-back
+    // signal, so highs get less feedback:
+    //   lp  = (1 - c) * out + c * lpPrevious
+    //   fb  = feedbackVolts * (out - presence * (out - lp)) = k * out + j
+    const double c = presenceCoeff;
+    const double k = p.feedbackVolts * (1.0 - presenceAmount * c);
+    const double j = p.feedbackVolts * presenceAmount * c * presenceState;
+
+    // Solve out = transfer(vin - k * out - j). The right side falls as out rises, so the root is
+    // unique; Newton from the previous sample, falling back to bisection if a step overshoots.
+    // Start from the previous two outputs extrapolated, clamped into the bracket.
+    double lo = -supplyRatio, hi = supplyRatio;
+    double out = std::clamp(2.0 * lastOut - previousOut, lo, hi);
+    previousOut = lastOut;
+    int iteration = 0;
+    for (; iteration < 30; ++iteration)
+    {
+        double slope = 0.0;
+        const double residual = out - transfer(vin - k * out - j, slope);
+        if (residual > 0.0)
+            hi = out;
+        else
+            lo = out;
+        const double step = residual / (1.0 + k * slope);
+        double next = out - step;
+        if (next < lo || next > hi)
+            next = 0.5 * (lo + hi);
+        out = next;
+        // Newton converges quadratically: after a step this small the error is below 1e-10.
+        if (std::abs(step) < 1e-5)
+            break;
+    }
+    lastIterations = iteration + 1;
     lastOut = out;
+    presenceState = (1.0 - c) * out + c * presenceState;
 
     // Sag: the supply drops with the average current draw.
     const double draw = std::abs(out);

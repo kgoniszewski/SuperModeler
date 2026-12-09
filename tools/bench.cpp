@@ -99,11 +99,12 @@ int main(int argc, char** argv)
         std::printf("  %-34s %6.2f %% of one core\n", name, 100.0 * seconds / opt.seconds);
     };
 
-    // Full engine, as the plug-in runs it.
+    // Full engine, as the plug-in runs it, once per amp model.
+    for (const auto& model : sm::blocks::ampModels())
     {
         sm::Engine engine;
         sm::ChainLayout layout;
-        for (const char* type : {"dyn.noise_gate", "amp.us_tweed_bass", "cab.ir"})
+        for (const std::string type : {std::string("dyn.noise_gate"), model.info.typeId, std::string("cab.ir")})
         {
             const auto info = sm::blocks::createBlock(type)->getInfo();
             auto store = std::make_shared<sm::ParameterStore>(info.parameters);
@@ -122,7 +123,7 @@ int main(int argc, char** argv)
             }
         });
         sink = buffer[buffer.size() / 2];
-        report("Engine (whole chain)", t);
+        report(("Engine: gate, " + model.info.name + ", cab").c_str(), t);
     }
 
     // The parts, each fed with the signal it sees in the chain.
@@ -187,10 +188,16 @@ int main(int argc, char** argv)
 
     sm::amp::PowerAmp power;
     power.prepare(osRate);
-    report("Power amp (grey-box)", timeIt([&] {
+    iterations = 0;
+    report("Power amp (grey-box, feedback solved)", timeIt([&] {
                for (auto& v : x)
+               {
                    v = power.processSample(v);
+                   iterations += power.getLastIterations();
+               }
            }));
+    std::printf("    mean feedback iterations per sample: %.2f\n",
+                static_cast<double>(iterations) / static_cast<double>(x.size()));
 
     sm::dsp::Cabinet cab;
     cab.prepare(opt.rate);

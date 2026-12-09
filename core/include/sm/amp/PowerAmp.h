@@ -48,12 +48,23 @@ public:
     /** Supply as a fraction of nominal (1 = no sag), for the preamp to follow. */
     double getSupplyRatio() const noexcept { return supplyRatio; }
 
+    /** Feedback-loop iterations used by the last sample, for profiling. */
+    int getLastIterations() const noexcept { return lastIterations; }
+
 private:
     /** Output tube current for a grid voltage; table lookup over the working range. */
-    double tubeCurrent(double grid) const noexcept
+    double tubeCurrent(double grid) const noexcept { return tubeCurrentWithDerivative(grid).value; }
+
+    dsp::HermiteTable::Result tubeCurrentWithDerivative(double grid) const noexcept
     {
-        return tubeTable.contains(grid) ? tubeTable(grid).value : tubeCurrentExact(grid);
+        if (tubeTable.contains(grid))
+            return tubeTable(grid);
+        constexpr double d = 1e-4;
+        return {tubeCurrentExact(grid), (tubeCurrentExact(grid + d) - tubeCurrentExact(grid - d)) / (2.0 * d)};
     }
+
+    /** Phase inverter, output tubes and plate saturation, for a drive voltage at the PI input. */
+    double transfer(double drive, double& derivative) const noexcept;
 
     double tubeCurrentExact(double grid) const noexcept
     {
@@ -81,7 +92,8 @@ private:
     double fullScale = 1.0;
     double presenceAmount = 0.5;
     double presenceCoeff = 0.0, presenceState = 0.0;
-    double lastOut = 0.0;
+    double lastOut = 0.0, previousOut = 0.0;
+    int lastIterations = 0;
     double sagEnvelope = 0.0, sagAttack = 0.0, sagRelease = 0.0, supplyRatio = 1.0;
     Biquad lowCut, resonance, highCut;
 };

@@ -20,6 +20,9 @@ the sound that served as a reference.
 
 Everything runs at 4x oversampling (192 kHz at a 48 kHz session).
 
+Since M3a the model is a description (`sm::amp::designs::usTweedBass()`) run by the shared
+`sm::amp::TubeAmp`; block id `amp.us_tweed_bass`, knobs Volume, Treble, Middle, Bass, Presence.
+
 ## Simplifications to revisit
 
 - V2 is AC-coupled into a 1 M load; in the real circuit it is DC-coupled to the cathode follower,
@@ -27,6 +30,15 @@ Everything runs at 4x oversampling (192 kHz at a 48 kHz session).
 - The power section is grey-box. A circuit model of the long-tail pair and output stage would
   improve the feel of power-amp breakup.
 - Only the "Normal" channel; the bright channel and channel jumping come later.
+
+## Power-amp feedback fix (M3a)
+
+Up to M2 the global feedback used the previous output sample. At these loop gains (above 1 at the
+idle point) that loop oscillates at the Nyquist frequency; the oscillation was filtered out before
+the output, so it was not audible directly, but it used up part of the power section's headroom.
+From M3a the feedback loop is solved within each sample (Newton on one equation, 2.2 iterations per
+sample on average). The tweed's measured THD changed by less than 0.5 percentage points, and the
+golden test values were updated.
 
 ## Measured behaviour (sine at 220 Hz, Volume knob 0..1)
 

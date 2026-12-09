@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include "sm/amp/TweedAmp.h"
+#include "sm/blocks/AmpModels.h"
 #include "sm/core/Block.h"
 #include "sm/core/SmoothedValue.h"
 #include "sm/dsp/Cabinet.h"
@@ -31,13 +31,11 @@ private:
     dsp::NoiseGate gate;
 };
 
-/** US Tweed Bass amp, 4x oversampled inside the block. Mono. */
-class TweedAmpBlock final : public Block
+/** A tube amp model (see AmpModels.h), 4x oversampled inside the block. Mono. */
+class TubeAmpBlock final : public Block
 {
 public:
-    enum Param { volume, treble, middle, bass, presence };
-    static BlockInfo describe();
-    explicit TweedAmpBlock(std::shared_ptr<ParameterStore> store = nullptr);
+    explicit TubeAmpBlock(const AmpModel& model, std::shared_ptr<ParameterStore> store = nullptr);
 
     void prepare(const ProcessSpec& spec) override;
     void reset() noexcept override;
@@ -48,11 +46,12 @@ public:
     static constexpr double inputVoltsAtFullScale = 1.0;
 
 private:
-    void updateControls() noexcept;
+    void updateControls(bool snap) noexcept;
 
+    const AmpModel& model;
     dsp::Oversampler oversampler;
-    amp::TweedAmp amp;
-    amp::TweedAmp::Controls current;
+    amp::TubeAmp amp;
+    std::vector<double> current; // normalised controls, gliding towards the parameters
 };
 
 /** Cabinet impulse response: built-in or loaded by the user. Mono. */

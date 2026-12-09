@@ -28,7 +28,9 @@ python3 tools/spice/compare_triode_stage.py build/tools/sm_stage_probe --plot st
 ## FMV tone stack (`sm::amp::ToneStack`)
 
 Impulse response of the model at 192 kHz against an ngspice AC analysis, 30 Hz to 8 kHz, at six knob
-settings. Largest deviation: 0.007 dB.
+settings, for the tone stack of each amp model (component values are read from the model, so the
+check covers exactly what the plug-in runs). Largest deviation: 0.007 dB (US Tweed Bass) and
+0.005 dB (US Clean Twin).
 
 ![ToneStack vs ngspice](tone_stack_ngspice.png)
 

@@ -40,7 +40,25 @@ GitHub's virtual Apple M1 runner after solver tuning: 19–22 % for the whole ch
 Mac mini. Shared virtual runners are much slower than a real Mac, so treat their numbers as an upper
 bound and compare runs with each other, not with the budget.
 
-## What was done
+## M3a: feedback solved per sample, second amp model
+
+The power amp's feedback loop is now solved within each sample (see
+`docs/models/us-tweed-bass.md`), which costs 2.2 iterations of the power-amp transfer per sample.
+
+x86 container, block 128:
+
+| Part | M1 tables | M3a |
+| --- | --- | --- |
+| Gate + US Tweed Bass + cab | 12.3 % | 13.2–14.1 % |
+| Gate + US Clean Twin + cab | – | 13.0 % |
+| Power amp | 1.8 % | 4.1–4.4 % |
+
+On the Mac mini that is roughly 9–10 % for amp and cab (scaling the M1 ratio), at the edge of the
+budget with no effects yet. The next optimisation candidates, in order: a cheaper saturation in the
+power-amp transfer (two tanh per iteration now), the plate-current table, and 2x instead of 4x
+oversampling for the clean models.
+
+## What was done in M1
 
 1. **Solver tuning.** Newton starts from a linear extrapolation of the last two samples, the step
    tolerance is 1e-4 V instead of 1e-9 V, and softplus and its derivative share one exponential.

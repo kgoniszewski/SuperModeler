@@ -4,8 +4,10 @@
 //   sm_render <in.wav | sine:HZ> <out.wav> [options]
 //
 // Options:
-//   --model tweed|stage    model to run: the US Tweed Bass amp (default) or one 12AX7 stage
-//   --volume/--treble/--middle/--bass/--presence K   amp knobs 0..1
+//   --model NAME           amp model: tweed (default), twin, a full type id such as amp.us_clean_twin,
+//                          or stage (one 12AX7 stage)
+//   --ID K                 any knob of the model by its parameter id (--volume, --treble, --bright...),
+//                          normalised 0..1
 //   --gate DB              noise gate threshold in dBFS (default off)
 //   --input-volts V        peak volts at the model input for a full-scale (0 dBFS) sample, default 0.5
 //   --oversample N         number of 2x stages around the model (0-3), default 2 (= 4x)
@@ -16,7 +18,7 @@
 #include "WavFile.h"
 
 #include "sm/amp/TriodeStage.h"
-#include "sm/amp/TweedAmp.h"
+#include "sm/blocks/AmpModels.h"
 #include "sm/dsp/Cabinet.h"
 #include "sm/dsp/NoiseGate.h"
 #include "sm/dsp/Oversampler.h"
@@ -28,14 +30,16 @@
 #include <cstdlib>
 #include <numbers>
 #include <stdexcept>
+#include <map>
 #include <string>
+#include <vector>
 
 namespace
 {
 struct Options
 {
     std::string input, output, model = "tweed";
-    sm::amp::TweedAmp::Controls knobs;
+    std::map<std::string, double> knobs;
     double gateDb = -120.0;
     double inputVolts = 0.5;
     double outputVolts = 50.0;
@@ -47,8 +51,8 @@ struct Options
 
 [[noreturn]] void usage()
 {
-    std::fprintf(stderr, "usage: sm_render <in.wav | sine:HZ> <out.wav> [--model tweed|stage] [--input-volts V]\n"
-                         "                 [--volume K] [--treble K] [--middle K] [--bass K] [--presence K]\n"
+    std::fprintf(stderr, "usage: sm_render <in.wav | sine:HZ> <out.wav> [--model tweed|twin|TYPE_ID|stage]\n"
+                         "                 [--input-volts V] [--volume K] [--treble K] [--KNOB_ID K]...\n"
                          "                 [--gate DB] [--oversample N] [--output-volts V] [--normalize]\n"
                          "                 [--ir FILE | --no-cab]\n");
     std::exit(2);
@@ -77,16 +81,6 @@ Options parse(int argc, char** argv)
             o.outputVolts = std::stod(next());
         else if (a == "--oversample")
             o.oversampleStages = std::stoi(next());
-        else if (a == "--volume")
-            o.knobs.volume = std::stod(next());
-        else if (a == "--treble")
-            o.knobs.treble = std::stod(next());
-        else if (a == "--middle")
-            o.knobs.middle = std::stod(next());
-        else if (a == "--bass")
-            o.knobs.bass = std::stod(next());
-        else if (a == "--presence")
-            o.knobs.presence = std::stod(next());
         else if (a == "--gate")
             o.gateDb = std::stod(next());
         else if (a == "--normalize")
@@ -95,12 +89,23 @@ Options parse(int argc, char** argv)
             o.irFile = next();
         else if (a == "--no-cab")
             o.cab = false;
+        else if (a.rfind("--", 0) == 0 && a.size() > 2)
+            o.knobs[a.substr(2)] = std::stod(next());
         else
             usage();
     }
-    if ((o.model != "stage" && o.model != "tweed") || o.oversampleStages < 0 || o.oversampleStages > 3)
+    if (o.oversampleStages < 0 || o.oversampleStages > 3)
         usage();
     return o;
+}
+
+const sm::blocks::AmpModel* findModel(const std::string& name)
+{
+    if (name == "tweed")
+        return sm::blocks::findAmpModel("amp.us_tweed_bass");
+    if (name == "twin")
+        return sm::blocks::findAmpModel("amp.us_clean_twin");
+    return sm::blocks::findAmpModel(name);
 }
 
 sm::tools::WavData loadInput(const std::string& spec)
@@ -140,14 +145,30 @@ int main(int argc, char** argv)
         const double fsOs = in.sampleRate * os.getFactor();
         sm::amp::TriodeStage stage;
         stage.prepare(fsOs, {});
-        sm::amp::TweedAmp amp;
-        amp.prepare(fsOs);
-        amp.setControls(opt.knobs);
+        const bool isAmp = opt.model != "stage";
+        const sm::blocks::AmpModel* model = isAmp ? findModel(opt.model) : nullptr;
+        if (isAmp && model == nullptr)
+            throw std::runtime_error("unknown model: " + opt.model);
+        sm::amp::TubeAmp amp;
+        if (isAmp)
+        {
+            std::vector<double> controls;
+            for (const auto& spec : model->info.parameters)
+                controls.push_back(spec.toNormalised(spec.defaultValue));
+            for (const auto& [id, value] : opt.knobs)
+            {
+                const int index = model->info.indexOf(id);
+                if (index < 0)
+                    throw std::runtime_error("model " + model->info.typeId + " has no knob " + id);
+                controls[static_cast<size_t>(index)] = value;
+            }
+            amp.prepare(fsOs, model->design);
+            amp.setControls(controls, true);
+        }
         sm::dsp::NoiseGate gate;
         gate.prepare(in.sampleRate);
         gate.setThresholdDb(opt.gateDb);
-        const bool tweed = opt.model == "tweed";
-        const double outputVolts = tweed ? 1.0 : opt.outputVolts; // the amp output is already normalised
+        const double outputVolts = isAmp ? 1.0 : opt.outputVolts; // the amp output is already normalised
 
         sm::dsp::Cabinet cab;
         cab.prepare(in.sampleRate);
@@ -174,7 +195,7 @@ int main(int argc, char** argv)
 
             float* up = os.upsample(x, block);
             for (int i = 0; i < block * os.getFactor(); ++i)
-                up[i] = static_cast<float>(tweed ? amp.processSample(up[i]) : stage.processSample(up[i]));
+                up[i] = static_cast<float>(isAmp ? amp.processSample(up[i]) : stage.processSample(up[i]));
             os.downsample(up, out.data() + pos, block);
             cab.process(out.data() + pos, block);
         }
@@ -198,7 +219,7 @@ int main(int argc, char** argv)
         std::printf("%s -> %s\n", opt.input.c_str(), opt.output.c_str());
         std::printf("  %.2f s of audio at %.0f Hz, %dx oversampling, cab: %s\n", audioSeconds, in.sampleRate,
                     os.getFactor(), opt.cab ? cab.getImpulseName().c_str() : "off");
-        std::printf("  model peak output %.3f %s, written peak %.2f dBFS\n", peak, tweed ? "(full power = 1)" : "V",
+        std::printf("  model peak output %.3f %s, written peak %.2f dBFS\n", peak, isAmp ? "(full power = 1)" : "V",
                     20.0 * std::log10(peak * scale));
         std::printf("  processing time %.3f s (%.1fx faster than real time, %.2f%% of one core)\n", seconds,
                     audioSeconds / seconds, 100.0 * seconds / audioSeconds);
