@@ -8,7 +8,10 @@ add_library(sm_core STATIC
     src/TweedAmp.cpp
     src/FFT.cpp
     src/Convolver.cpp
-    src/Cabinet.cpp)
+    src/Cabinet.cpp
+    src/Parameter.cpp
+    src/Block.cpp
+    src/blocks/Blocks.cpp)
 
 target_include_directories(sm_core PUBLIC include)
 target_compile_features(sm_core PUBLIC cxx_std_20)
