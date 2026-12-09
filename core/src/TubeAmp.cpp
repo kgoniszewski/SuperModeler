@@ -24,6 +24,7 @@ template <typename F>
 void forEachRef(const AmpDesign& d, F&& f)
 {
     f(d.presence);
+    f(d.tubeRectifier);
     for (const auto& e : d.preamp)
     {
         if (const auto* p = std::get_if<AmpDesign::Pot>(&e))
@@ -212,6 +213,7 @@ void TubeAmp::setControls(std::span<const double> values, bool snap) noexcept
     for (auto& net : networks)
         setNetwork(net);
     power.setPresence(value(design.presence));
+    power.setSagAmount(design.power.sagAmount + (value(design.tubeRectifier) > 0.5 ? design.tubeRectifierSag : 0.0));
 }
 
 void TubeAmp::setPot(PotState& pot, double position, bool bright, bool snap) noexcept

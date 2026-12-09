@@ -191,7 +191,10 @@ TEST_CASE("Amp models match their golden output")
                             Golden{"topboost", 0.9, 0.8086211409, -0.2626476607},
                             Golden{"800", 0.2, 0.2916986382, 0.002405845648},
                             Golden{"800", 0.5, 0.550714613, 0.006792551929},
-                            Golden{"800", 0.9, 0.5856174851, -0.03187977074});
+                            Golden{"800", 0.9, 0.5856174851, -0.03187977074},
+                            Golden{"recto", 0.2, 0.2744124398, -0.05370247618},
+                            Golden{"recto", 0.5, 0.3013524702, -0.03063484919},
+                            Golden{"recto", 0.9, 0.3391866138, 0.06881752921});
     const std::string_view name = g.model;
     sm::amp::AmpDesign design;
     std::vector<double> knobs;
@@ -210,10 +213,15 @@ TEST_CASE("Amp models match their golden output")
         design = sm::amp::designs::britTopBoost();
         knobs = {g.volume, 0.6, 0.5, 0.3};
     }
-    else
+    else if (name == "800")
     {
         design = sm::amp::designs::brit800();
         knobs = {g.volume, 0.6, 0.5, 0.5, 0.5, 0.5};
+    }
+    else
+    {
+        design = sm::amp::designs::caliRectoModern();
+        knobs = {g.volume, 0.6, 0.4, 0.6, 0.5, 0.4, 0.0};
     }
     const auto [rms, third] = render(design, knobs, 0.3);
     INFO(g.model << " volume " << g.volume);
@@ -285,4 +293,24 @@ TEST_CASE("Brit 800: Gain adds distortion, Master adds level")
     INFO("3rd harmonic: gain 2 " << lowThird << ", gain 10 " << highThird);
     REQUIRE(highThird > 3.0 * lowThird);
     REQUIRE(loudRms > 2.0 * lowRms);
+}
+
+TEST_CASE("Cali Recto Modern: high gain, and the tube rectifier sags more")
+{
+    // Gain 3 with a single-coil level is already distorted, gain 1 is not.
+    auto thirdRatio = [](double gain) {
+        const auto [rms, third] =
+            render(sm::amp::designs::caliRectoModern(), {gain, 0.6, 0.4, 0.6, 0.5, 0.4, 0.0}, 0.1);
+        return std::abs(third) / (rms * std::sqrt(2.0));
+    };
+    REQUIRE(thirdRatio(0.3) > 0.03);
+    REQUIRE(thirdRatio(0.3) > 5.0 * thirdRatio(0.1));
+
+    // Cranked master and a hot input: the tube rectifier's supply drops further, so less output.
+    auto loud = [](double tube) {
+        return render(sm::amp::designs::caliRectoModern(), {0.6, 0.6, 0.4, 0.6, 0.5, 1.0, tube}, 0.5).first;
+    };
+    const double diode = loud(0.0), tube = loud(1.0);
+    INFO("rms diode " << diode << ", tube " << tube);
+    REQUIRE(tube < 0.95 * diode);
 }

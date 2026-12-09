@@ -4,7 +4,7 @@
 //   sm_render <in.wav | sine:HZ> <out.wav> [options]
 //
 // Options:
-//   --model NAME           amp model: tweed (default), twin, topboost, 800, a full type id such as
+//   --model NAME           amp model: tweed (default), twin, topboost, 800, recto, a full type id such as
 //                          amp.us_clean_twin,
 //                          or stage (one 12AX7 stage)
 //   --ID K                 any knob of the model by its parameter id (--volume, --treble, --bright...),
@@ -52,7 +52,7 @@ struct Options
 
 [[noreturn]] void usage()
 {
-    std::fprintf(stderr, "usage: sm_render <in.wav | sine:HZ> <out.wav> [--model tweed|twin|topboost|800|TYPE_ID|stage]\n"
+    std::fprintf(stderr, "usage: sm_render <in.wav | sine:HZ> <out.wav> [--model tweed|twin|topboost|800|recto|TYPE_ID|stage]\n"
                          "                 [--input-volts V] [--volume K] [--treble K] [--KNOB_ID K]...\n"
                          "                 [--gate DB] [--oversample N] [--output-volts V] [--normalize]\n"
                          "                 [--ir FILE | --no-cab]\n");
@@ -110,6 +110,8 @@ const sm::blocks::AmpModel* findModel(const std::string& name)
         return sm::blocks::findAmpModel("amp.brit_top_boost");
     if (name == "800")
         return sm::blocks::findAmpModel("amp.brit_800");
+    if (name == "recto")
+        return sm::blocks::findAmpModel("amp.cali_recto_modern");
     return sm::blocks::findAmpModel(name);
 }
 

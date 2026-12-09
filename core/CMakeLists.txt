@@ -10,6 +10,7 @@ add_library(sm_core STATIC
     src/amps/UsCleanTwin.cpp
     src/amps/BritTopBoost.cpp
     src/amps/Brit800.cpp
+    src/amps/CaliRectoModern.cpp
     src/blocks/AmpModels.cpp
     src/FFT.cpp
     src/Convolver.cpp

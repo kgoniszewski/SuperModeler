@@ -42,6 +42,9 @@ public:
     /** @param presence 0..1 removes highs from the feedback path (brighter, more aggressive). */
     void setPresence(double presence) noexcept { presenceAmount = presence; }
 
+    /** Supply drop at sustained full output (fraction); replaces PowerAmpParams::sagAmount. */
+    void setSagAmount(double amount) noexcept { p.sagAmount = amount; }
+
     /** Input: volts from the tone stack. Output: normalised, about +-1 at full power. */
     double processSample(double vin) noexcept;
 
