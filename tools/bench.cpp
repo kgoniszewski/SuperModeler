@@ -99,12 +99,11 @@ int main(int argc, char** argv)
         std::printf("  %-34s %6.2f %% of one core\n", name, 100.0 * seconds / opt.seconds);
     };
 
-    // Full engine, as the plug-in runs it, once per amp model.
-    for (const auto& model : sm::blocks::ampModels())
-    {
+    // Full engine, as the plug-in runs it.
+    auto benchChain = [&](const std::vector<std::string>& types, const std::string& name) {
         sm::Engine engine;
         sm::ChainLayout layout;
-        for (const std::string type : {std::string("dyn.noise_gate"), model.info.typeId, std::string("cab.ir")})
+        for (const auto& type : types)
         {
             const auto info = sm::blocks::createBlock(type)->getInfo();
             auto store = std::make_shared<sm::ParameterStore>(info.parameters);
@@ -123,8 +122,15 @@ int main(int argc, char** argv)
             }
         });
         sink = buffer[buffer.size() / 2];
-        report(("Engine: gate, " + model.info.name + ", cab").c_str(), t);
-    }
+        report(("Engine: " + name).c_str(), t);
+    };
+    for (const auto& model : sm::blocks::ampModels())
+        benchChain({"dyn.noise_gate", model.info.typeId, "cab.ir"}, "gate, " + model.info.name + ", cab");
+    for (const auto& type : {"dyn.compressor", "drive.green", "eq.parametric", "delay.digital"})
+        benchChain({type}, sm::blocks::createBlock(type)->getInfo().name + " alone");
+    // The budget case: an amp, a cab and four effects.
+    benchChain({"dyn.compressor", "drive.green", "amp.cali_recto_modern", "cab.ir", "eq.parametric", "delay.digital"},
+               "comp, drive, Recto, cab, EQ, delay");
 
     // The parts, each fed with the signal it sees in the chain.
     sm::dsp::Oversampler os;

@@ -39,6 +39,30 @@ struct BiquadCoefficients
         return normalise(1.0 + alpha * a, -2.0 * c, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * c, 1.0 - alpha / a);
     }
 
+    /** RBJ low shelf with shelf slope 1, gain in dB. */
+    static BiquadCoefficients lowShelf(double sampleRate, double frequency, double gainDb)
+    {
+        const double a = std::pow(10.0, gainDb / 40.0);
+        const double w = 2.0 * std::numbers::pi * frequency / sampleRate;
+        const double c = std::cos(w);
+        const double beta = std::sin(w) * std::sqrt(2.0 * a); // 2 sqrt(A) alpha at S = 1
+        return normalise(a * ((a + 1.0) - (a - 1.0) * c + beta), 2.0 * a * ((a - 1.0) - (a + 1.0) * c),
+                         a * ((a + 1.0) - (a - 1.0) * c - beta), (a + 1.0) + (a - 1.0) * c + beta,
+                         -2.0 * ((a - 1.0) + (a + 1.0) * c), (a + 1.0) + (a - 1.0) * c - beta);
+    }
+
+    /** RBJ high shelf with shelf slope 1, gain in dB. */
+    static BiquadCoefficients highShelf(double sampleRate, double frequency, double gainDb)
+    {
+        const double a = std::pow(10.0, gainDb / 40.0);
+        const double w = 2.0 * std::numbers::pi * frequency / sampleRate;
+        const double c = std::cos(w);
+        const double beta = std::sin(w) * std::sqrt(2.0 * a);
+        return normalise(a * ((a + 1.0) + (a - 1.0) * c + beta), -2.0 * a * ((a - 1.0) + (a + 1.0) * c),
+                         a * ((a + 1.0) + (a - 1.0) * c - beta), (a + 1.0) - (a - 1.0) * c + beta,
+                         2.0 * ((a - 1.0) - (a + 1.0) * c), (a + 1.0) - (a - 1.0) * c - beta);
+    }
+
     /**
      * Bilinear transform of an analogue section (B0 + B1 s + B2 s^2) / (A0 + A1 s + A2 s^2).
      * Used for circuit-derived transfer functions such as tone stacks.

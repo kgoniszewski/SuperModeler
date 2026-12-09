@@ -8,7 +8,8 @@ Amps are modelled as circuits (wave digital filters and grey-box models of tube 
 power amps and power supplies) and cabs with impulse responses. **No neural networks or captures.**
 
 > Status: milestone **M3** in progress (more amps and effects). The plug-in runs an editable chain
-> of blocks (noise gate, amps, cab IR, digital delay, volume, A/B splits) with 128 host-automatable
+> of blocks (noise gate, compressor, Green Drive overdrive, amps, cab IR, parametric EQ, digital
+> delay, volume, A/B splits) with 128 host-automatable
 > controls mapped onto the blocks and the whole chain saved as JSON in the project. Amp models:
 > US Tweed Bass, US Clean Twin, Brit Top Boost, Brit 800 and Cali Recto Modern; each is a circuit description run by one shared tube-amp engine.
 
