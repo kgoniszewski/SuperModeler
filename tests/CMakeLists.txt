@@ -16,7 +16,8 @@ add_executable(sm_core_tests
     test_effects.cpp
     test_chain.cpp
     test_preset.cpp
-    test_preset_library.cpp)
+    test_preset_library.cpp
+    test_pitch_detector.cpp)
 
 target_link_libraries(sm_core_tests PRIVATE sm_core Catch2::Catch2WithMain)
 

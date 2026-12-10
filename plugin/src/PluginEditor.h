@@ -36,6 +36,7 @@ public:
 private:
     class ChainView;
     class ParameterPanel;
+    class TunerView;
 
     void timerCallback() override;
     void rebuild();
@@ -57,6 +58,8 @@ private:
 
     std::unique_ptr<ChainView> chainView;
     std::unique_ptr<ParameterPanel> panel;
+    std::unique_ptr<TunerView> tunerView;
+    juce::TextButton tunerButton{"Tuner"};
     juce::TextButton addButton{"Add block"}, removeButton{"Remove"}, leftButton{"<"}, rightButton{">"},
         splitButton{"Add split"}, unsplitButton{"Remove split"};
     juce::TextButton loadPresetButton{"Import..."}, savePresetButton{"Export..."};

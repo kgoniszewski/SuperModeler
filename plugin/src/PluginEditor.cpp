@@ -445,6 +445,128 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
+// ---- Tuner -------------------------------------------------------------------------------------
+
+/** Note, cents meter and frequency; covers the chain and panel while the tuner is on. */
+class SuperModelerEditor::TunerView final : public juce::Component, private juce::Timer
+{
+public:
+    explicit TunerView(SuperModelerProcessor& p) : processor(p)
+    {
+        mute.setToggleState(processor.doesTunerMute(), juce::dontSendNotification);
+        mute.onClick = [this] { processor.setTunerMutes(mute.getToggleState()); };
+        addAndMakeVisible(mute);
+
+        reference.setRange(430.0, 450.0, 1.0);
+        reference.setValue(processor.tunerReference, juce::dontSendNotification);
+        reference.setSliderStyle(juce::Slider::IncDecButtons);
+        reference.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 60, 24);
+        reference.setTextValueSuffix(" Hz");
+        reference.onValueChange = [this] { processor.tunerReference = reference.getValue(); };
+        referenceLabel.setColour(juce::Label::textColourId, dimText);
+        addAndMakeVisible(reference);
+        addAndMakeVisible(referenceLabel);
+    }
+
+    void visibilityChanged() override
+    {
+        if (isVisible())
+        {
+            processor.setTunerActive(true);
+            startTimerHz(30);
+        }
+        else
+        {
+            processor.setTunerActive(false);
+            stopTimer();
+        }
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(panelColour);
+        auto area = getLocalBounds().reduced(20);
+        area.removeFromBottom(40);
+
+        const bool hasPitch = shownFrequency > 0.0;
+        const auto note = sm::dsp::Note::fromFrequency(hasPitch ? shownFrequency : 440.0, processor.tunerReference);
+        const float cents = static_cast<float>(smoothedCents);
+        const bool inTune = hasPitch && std::abs(cents) < 3.0f;
+
+        // Note name.
+        auto top = area.removeFromTop(area.getHeight() / 2);
+        g.setColour(hasPitch ? (inTune ? juce::Colour(0xff5fae6e) : textColour) : dimText);
+        g.setFont(juce::FontOptions(std::min(96.0f, static_cast<float>(top.getHeight()) * 0.8f), juce::Font::bold));
+        g.drawText(hasPitch ? juce::String(note.name()) : juce::String("-"), top, juce::Justification::centred);
+        g.setFont(juce::FontOptions(16.0f));
+        g.setColour(dimText);
+        if (hasPitch)
+            g.drawText(juce::String(note.octave()), top.withTrimmedLeft(top.getWidth() / 2 + 60),
+                       juce::Justification::centredLeft);
+
+        // Cents meter, -50..+50.
+        auto meter = area.removeFromTop(48).withSizeKeepingCentre(std::min(560, area.getWidth()), 48);
+        const auto line = meter.withHeight(4).withY(meter.getCentreY() - 2).toFloat();
+        g.setColour(juce::Colour(0xff3a3f48));
+        g.fillRoundedRectangle(line, 2.0f);
+        for (int c = -50; c <= 50; c += 10)
+        {
+            const float x = line.getX() + line.getWidth() * static_cast<float>(c + 50) / 100.0f;
+            const float h = c == 0 ? 36.0f : 16.0f;
+            g.fillRect(x - 1.0f, line.getCentreY() - h / 2, 2.0f, h);
+        }
+        if (hasPitch)
+        {
+            const float x = line.getX() + line.getWidth() * (std::clamp(cents, -50.0f, 50.0f) + 50.0f) / 100.0f;
+            g.setColour(inTune ? juce::Colour(0xff5fae6e) : accent);
+            g.fillRoundedRectangle(x - 3.0f, static_cast<float>(meter.getY()), 6.0f, static_cast<float>(meter.getHeight()), 3.0f);
+        }
+
+        g.setColour(dimText);
+        g.setFont(juce::FontOptions(14.0f));
+        const auto info = hasPitch ? juce::String(cents >= 0.0f ? "+" : "") + juce::String(cents, 1) + " cents   "
+                                         + juce::String(shownFrequency, 1) + " Hz"
+                                   : juce::String("Play a single string");
+        g.drawText(info, area.removeFromTop(36), juce::Justification::centred);
+    }
+
+    void resized() override
+    {
+        auto bottom = getLocalBounds().reduced(20).removeFromBottom(30);
+        mute.setBounds(bottom.removeFromLeft(140));
+        reference.setBounds(bottom.removeFromRight(140));
+        referenceLabel.setBounds(bottom.removeFromRight(40));
+    }
+
+private:
+    void timerCallback() override
+    {
+        const auto r = processor.getTunerReading();
+        if (r.frequency > 0.0f)
+        {
+            const auto note = sm::dsp::Note::fromFrequency(r.frequency, processor.tunerReference);
+            // A new note jumps; the same note glides, so the needle is steady but quick.
+            if (note.midi != shownMidi || silentFrames > 0)
+                smoothedCents = note.cents;
+            else
+                smoothedCents += 0.35 * (note.cents - smoothedCents);
+            shownMidi = note.midi;
+            shownFrequency = r.frequency;
+            silentFrames = 0;
+        }
+        else if (++silentFrames > 15) // hold the last note half a second as the string decays
+            shownFrequency = 0.0;
+        repaint();
+    }
+
+    SuperModelerProcessor& processor;
+    juce::ToggleButton mute{"Mute output"};
+    juce::Slider reference;
+    juce::Label referenceLabel{{}, "A4 ="};
+    double shownFrequency = 0.0, smoothedCents = 0.0;
+    int shownMidi = -1, silentFrames = 0;
+};
+
 // ---- Editor ----------------------------------------------------------------------------------
 
 SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p) : AudioProcessorEditor(p), processor(p)
@@ -462,6 +584,19 @@ SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p) : AudioProcesso
 
     panel = std::make_unique<ParameterPanel>(processor);
     addAndMakeVisible(*panel);
+
+    tunerView = std::make_unique<TunerView>(processor);
+    addChildComponent(*tunerView);
+    tunerButton.setClickingTogglesState(true);
+    tunerButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.3f));
+    tunerButton.setTooltip("Tune up; the output is muted while the tuner is open");
+    tunerButton.onClick = [this] {
+        const bool on = tunerButton.getToggleState();
+        tunerView->setVisible(on);
+        chainView->setVisible(!on);
+        panel->setVisible(!on);
+    };
+    addAndMakeVisible(tunerButton);
 
     addButton.onClick = [this] { showAddMenu(); };
     removeButton.onClick = [this] {
@@ -542,6 +677,7 @@ SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p) : AudioProcesso
 
 SuperModelerEditor::~SuperModelerEditor()
 {
+    tunerView->setVisible(false); // stops the analysis and unmutes
     setLookAndFeel(nullptr);
 }
 
@@ -574,6 +710,7 @@ void SuperModelerEditor::resized()
     savePreset.setBounds(presets.removeFromLeft(80).reduced(2));
     deletePreset.setBounds(presets.removeFromLeft(70).reduced(2));
     blindToggle.setBounds(presets.removeFromRight(70).reduced(2));
+    tunerButton.setBounds(presets.removeFromRight(80).reduced(2));
     savePresetButton.setBounds(presets.removeFromRight(90).reduced(2));
     loadPresetButton.setBounds(presets.removeFromRight(90).reduced(2));
 
@@ -585,6 +722,7 @@ void SuperModelerEditor::resized()
     outputSlider.setBounds(bottom.removeFromLeft(220));
 
     area.removeFromTop(6);
+    tunerView->setBounds(area);
     chainView->setBounds(area.removeFromTop(area.getHeight() / 2));
     area.removeFromTop(8);
     panel->setBounds(area);
