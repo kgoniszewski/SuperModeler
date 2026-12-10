@@ -22,6 +22,7 @@ add_library(sm_core STATIC
     src/ChainEdit.cpp
     src/Preset.cpp
     src/PresetLibrary.cpp
+    src/PitchDetector.cpp
     src/blocks/Blocks.cpp
     src/blocks/Effects.cpp)
 
