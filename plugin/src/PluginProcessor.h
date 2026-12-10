@@ -105,6 +105,10 @@ public:
     bool isBlindMode() const noexcept { return blindMode; }
     void setBlindMode(bool on) noexcept { blindMode = on; }
 
+    /** Peak levels since the last call (linear), for the editor's meters; any thread. */
+    float takeInputPeak() noexcept { return inputPeak.exchange(0.0f); }
+    float takeOutputPeak() noexcept { return outputPeak.exchange(0.0f); }
+
     // ---- Tuner ----
 
     /** The tuner analyses the input only while active (it costs about 1% of a core). */
@@ -141,6 +145,9 @@ private:
     std::vector<std::optional<sm::AutomationTarget>> automation;
     std::string presetName;
     int layoutVersion = 0;
+
+    std::atomic<float> inputPeak{0.0f}, outputPeak{0.0f};
+    static void raisePeak(std::atomic<float>& peak, float value) noexcept;
 
     sm::dsp::PitchDetector tuner;
     std::atomic<bool> tunerActive{false}, tunerMutes{true};

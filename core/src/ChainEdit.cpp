@@ -139,9 +139,11 @@ bool move(ChainLayout& layout, uint32_t slotId, ChainPosition to)
         return false;
     ChainLayout backup = layout;
     auto ref = take(layout, slotId);
-    // Removing a top-level node before the target shifts the target up by one.
+    // Positions are given as before the move: taking the block out first shifts what follows it.
     if (from->path < 0 && to.node > from->node)
         --to.node;
+    else if (from->path >= 0 && to.path == from->path && to.node == from->node && to.index > from->index)
+        --to.index;
     if (!insertRef(layout, to, std::move(*ref)))
     {
         layout = std::move(backup);

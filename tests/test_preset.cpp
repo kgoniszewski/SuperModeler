@@ -55,6 +55,46 @@ TEST_CASE("Chain editing: append, insert, move, remove and splits")
     REQUIRE(types(layout) == std::vector<std::string>{"cab.ir", "amp.us_tweed_bass", "dyn.noise_gate"});
 }
 
+TEST_CASE("Moving a block in front of another shifts the rest on, in series and inside a path")
+{
+    sm::ChainLayout layout;
+    const auto gate = sm::chain::append(layout, "dyn.noise_gate");
+    const auto drive = sm::chain::append(layout, "drive.green");
+    const auto amp = sm::chain::append(layout, "amp.brit_800");
+    const auto delay = sm::chain::append(layout, "delay.digital");
+    const auto cab = sm::chain::append(layout, "cab.ir");
+
+    // Position 4 to 2 (indices 3 to 1): drive and amp move one place right.
+    REQUIRE(sm::chain::move(layout, delay, {1, -1, 0}));
+    REQUIRE(types(layout) == std::vector<std::string>{"dyn.noise_gate", "delay.digital", "drive.green", "amp.brit_800", "cab.ir"});
+    // And back: before the cab (index 4 as the chain stands).
+    REQUIRE(sm::chain::move(layout, delay, {4, -1, 0}));
+    REQUIRE(types(layout) == std::vector<std::string>{"dyn.noise_gate", "drive.green", "amp.brit_800", "delay.digital", "cab.ir"});
+    // To the very end and the very start.
+    REQUIRE(sm::chain::move(layout, gate, {5, -1, 0}));
+    REQUIRE(sm::chain::positionOf(layout, gate)->node == 4);
+    REQUIRE(sm::chain::move(layout, gate, {0, -1, 0}));
+    REQUIRE(sm::chain::positionOf(layout, gate)->node == 0);
+
+    // Inside a split path the same rule holds.
+    const auto split = sm::chain::insertSplit(layout, 5);
+    (void)split;
+    REQUIRE(sm::chain::move(layout, drive, {5, 0, 0}));
+    REQUIRE(sm::chain::move(layout, amp, {4, 0, 1}));
+    REQUIRE(sm::chain::move(layout, delay, {3, 0, 2}));
+    // Path A is now drive, amp, delay; move drive in front of delay (index 2 before the move).
+    REQUIRE(sm::chain::move(layout, drive, {2, 0, 2}));
+    const auto& pathA = layout.nodes[2].pathA;
+    REQUIRE(pathA.size() == 3);
+    REQUIRE(pathA[0].slotId == amp);
+    REQUIRE(pathA[1].slotId == drive);
+    REQUIRE(pathA[2].slotId == delay);
+    // To the end of the path.
+    REQUIRE(sm::chain::move(layout, amp, {2, 0, 3}));
+    REQUIRE(layout.nodes[2].pathA.back().slotId == amp);
+    REQUIRE(sm::chain::positionOf(layout, cab)->node == 1);
+}
+
 TEST_CASE("Presets round-trip through JSON: chain, values, switches, IRs and automation")
 {
     sm::Preset preset;

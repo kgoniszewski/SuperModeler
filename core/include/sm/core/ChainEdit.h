@@ -39,7 +39,10 @@ uint32_t append(ChainLayout& layout, std::string_view typeId);
 uint32_t insert(ChainLayout& layout, const ChainPosition& position, std::string_view typeId);
 /** Removes a block; an emptied split stays (with its mixer) until removeSplit. */
 bool remove(ChainLayout& layout, uint32_t slotId);
-/** Moves a block to another position (as for insert, with the block removed first). */
+/**
+ * Moves a block before `to`, given as in the layout before the move (as for insert). Moving a block
+ * from position 4 to 2 puts it before the block now at 2, which moves one place on.
+ */
 bool move(ChainLayout& layout, uint32_t slotId, ChainPosition to);
 
 /** Adds an empty A/B split before top-level node `node`; returns the mixer's slot id. */
