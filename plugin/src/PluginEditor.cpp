@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "PluginEditor.h"
 
+#include "Look.h"
+
+#include <map>
+
 namespace
 {
-const juce::Colour background{0xff1b1d21}, panelColour{0xff24272d}, textColour{0xffe6e6e6},
-    dimText{0xff8a8f98}, accent{0xffe0a040};
+const juce::Colour background = look::background, panelColour = look::card, textColour = look::text,
+                   dimText = look::dim, accent = look::accent;
 
 juce::Colour categoryColour(sm::BlockCategory c)
 {
@@ -50,6 +54,9 @@ public:
     std::function<void(const Selection&)> onSelect;
     std::function<void(uint32_t, bool)> onToggle;
     std::function<void(uint32_t, const sm::ChainPosition&)> onMove;
+    std::function<void(juce::Rectangle<int>)> onAdd;                 // the + button, in screen coordinates
+    std::function<void(const Selection&, juce::Point<int>)> onMenu; // right click on a tile
+    std::function<void()> onDelete;                                 // Delete or Backspace
     bool blind = false;
 
     ChainView() { setWantsKeyboardFocus(true); }
@@ -79,16 +86,53 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(panelColour);
-        for (const auto& box : splitBoxes)
+        g.fillAll(look::strip);
+        const int midY = getHeight() / 2;
+        // The signal line from IN to OUT, behind the tiles.
+        g.setColour(juce::Colour(0xff3a3f48));
+        g.fillRect(inOutWidth - 6, midY - 1, addBounds.getX() - inOutWidth + 6, 2);
+        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+        g.setColour(look::dim);
+        g.drawText("IN", 0, midY - 10, inOutWidth - 10, 20, juce::Justification::centredRight);
+        g.drawText("OUT", getWidth() - inOutWidth, midY - 10, inOutWidth - 6, 20, juce::Justification::centredLeft);
+
+        for (size_t b = 0; b < splitBoxes.size(); ++b)
         {
-            g.setColour(dimText.withAlpha(0.6f));
-            g.drawRoundedRectangle(box.toFloat().reduced(1.0f), 6.0f, 1.0f);
+            const auto box = splitBoxes[b].toFloat();
+            g.setColour(look::strip);
+            g.fillRoundedRectangle(box, 12.0f);
+            const float dashes[] = {4.0f, 3.0f};
+            juce::Path outline;
+            outline.addRoundedRectangle(box.reduced(0.5f), 12.0f);
+            juce::PathStrokeType(1.0f).createDashedStroke(outline, outline, dashes, 2);
+            g.setColour(juce::Colour(0xff3a3f48));
+            g.fillPath(outline);
+            g.setColour(look::dim);
+            g.setFont(juce::FontOptions(10.0f));
+            g.drawText("A", juce::Rectangle<float>(box.getX() + 6.0f, box.getCentreY() - 34.0f, 12.0f, 20.0f),
+                       juce::Justification::centred);
+            g.drawText("B", juce::Rectangle<float>(box.getX() + 6.0f, box.getCentreY() + 14.0f, 12.0f, 20.0f),
+                       juce::Justification::centred);
         }
+
+        // + adds a block at the end.
+        const auto plus = addBounds.toFloat().reduced(0.5f);
+        g.setColour(look::strip);
+        g.fillEllipse(plus);
+        const float dashes[] = {3.0f, 3.0f};
+        juce::Path ring;
+        ring.addEllipse(plus);
+        juce::PathStrokeType(1.0f).createDashedStroke(ring, ring, dashes, 2);
+        g.setColour(addHover ? look::accent : juce::Colour(0xff5a606a));
+        g.fillPath(ring);
+        g.setFont(juce::FontOptions(20.0f));
+        g.drawText("+", addBounds, juce::Justification::centred);
         if (tiles.empty())
         {
-            g.setColour(dimText);
-            g.drawText("Empty chain: use Add block", getLocalBounds(), juce::Justification::centred);
+            g.setColour(look::dim);
+            g.setFont(juce::FontOptions(13.0f));
+            g.drawText("Empty chain: add a block with +", getLocalBounds().withTrimmedLeft(addBounds.getRight() + 16),
+                       juce::Justification::centredLeft);
         }
         for (const auto& t : tiles)
         {
@@ -110,13 +154,40 @@ public:
                 }
     }
 
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        const bool over = addBounds.contains(e.getPosition());
+        if (over != addHover)
+        {
+            addHover = over;
+            repaint(addBounds);
+        }
+    }
+
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        addHover = false;
+        repaint(addBounds);
+    }
+
     void mouseDown(const juce::MouseEvent& e) override
     {
         pressedSlot = 0;
+        if (addBounds.contains(e.getPosition()))
+        {
+            onAdd(localAreaToGlobal(addBounds));
+            return;
+        }
         for (const auto& t : tiles)
             if (t.bounds.contains(e.getPosition()))
             {
-                if (t.slotId != 0 && ledBounds(t).contains(e.getPosition()))
+                if (e.mods.isPopupMenu())
+                {
+                    onSelect(t.selection);
+                    onMenu(t.selection, e.getScreenPosition());
+                    return;
+                }
+                if (t.slotId != 0 && !t.mixer && ledBounds(t).expanded(6).contains(e.getPosition()))
                 {
                     onToggle(t.slotId, !t.enabled);
                     return;
@@ -176,6 +247,11 @@ public:
             endDrag();
             return true;
         }
+        if (!dragging && (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey))
+        {
+            onDelete();
+            return true;
+        }
         return false;
     }
 
@@ -185,14 +261,24 @@ private:
         juce::Rectangle<int> bounds;   // where the tile belongs (hit testing)
         juce::Rectangle<float> shown;  // where it is drawn, gliding towards bounds
         uint32_t slotId = 0; // 0: an empty path placeholder
-        juce::String name;
+        juce::String name, category, summary;
         juce::Colour colour;
         bool enabled = true;
         bool mixer = false;
+        bool selected = false;
+        bool compact = false; // inside a split path
         Selection selection;
     };
 
-    static juce::Rectangle<int> ledBounds(const Tile& t) { return {t.bounds.getX() + 8, t.bounds.getY() + 8, 12, 12}; }
+    static constexpr int inOutWidth = 40;
+
+    /** The on/off light, top right; also its click area (a little larger). */
+    static juce::Rectangle<int> ledBounds(const Tile& t)
+    {
+        const auto r = t.shown.toNearestInt();
+        return t.compact ? juce::Rectangle<int>{r.getRight() - 16, r.getCentreY() - 4, 8, 8}
+                         : juce::Rectangle<int>{r.getRight() - 18, r.getY() + 14, 8, 8};
+    }
 
     void endDrag()
     {
@@ -259,37 +345,61 @@ private:
 
     void paintTile(juce::Graphics& g, const Tile& t) const
     {
-        const bool selected = (t.slotId != 0 && t.slotId == selection.slotId)
-                              || (t.slotId == 0 && selection.emptyPath && selection.node == t.selection.node
-                                  && selection.path == t.selection.path);
         const auto r = t.shown;
-        if (t.slotId == 0)
+        if (t.slotId == 0) // empty split path
         {
-            g.setColour(dimText.withAlpha(selected ? 0.9f : 0.4f));
+            g.setColour(look::dim.withAlpha(t.selected ? 0.9f : 0.4f));
             const float dashes[] = {4.0f, 4.0f};
             juce::Path outline;
-            outline.addRoundedRectangle(r.reduced(1.0f), 6.0f);
+            outline.addRoundedRectangle(r.reduced(1.0f), 8.0f);
             juce::PathStrokeType(1.0f).createDashedStroke(outline, outline, dashes, 2);
             g.fillPath(outline);
+            g.setFont(juce::FontOptions(11.0f));
             g.drawText(t.name, r.toNearestInt(), juce::Justification::centred);
             return;
         }
 
-        g.setColour(t.colour.withAlpha(t.enabled ? 1.0f : 0.35f));
-        g.fillRoundedRectangle(r, 6.0f);
-        if (selected)
+        const float corner = t.selected ? 12.0f : 10.0f;
+        g.setColour(t.selected ? t.colour.darker(2.2f).withSaturation(0.35f) : juce::Colour(0xff1d2026));
+        g.fillRoundedRectangle(r, corner);
+        g.saveState();
+        juce::Path clip;
+        clip.addRoundedRectangle(r, corner);
+        g.reduceClipRegion(clip);
+        g.setColour(t.colour.withAlpha(t.enabled ? 1.0f : 0.4f));
+        g.fillRect(r.withHeight(t.selected ? 5.0f : 4.0f));
+        g.restoreState();
+        g.setColour(t.selected ? look::accent : look::border);
+        g.drawRoundedRectangle(r.reduced(t.selected ? 1.0f : 0.5f), corner, t.selected ? 2.0f : 1.0f);
+
+        const float alpha = t.enabled ? 1.0f : 0.5f;
+        auto inner = r.reduced(t.compact ? 8.0f : 10.0f).withTrimmedTop(t.compact ? 0.0f : 4.0f);
+        if (!t.compact)
         {
-            g.setColour(accent);
-            g.drawRoundedRectangle(r.reduced(1.0f), 6.0f, 2.5f);
+            auto row = inner.removeFromTop(14.0f);
+            g.setFont(juce::FontOptions(10.0f));
+            g.setColour(look::dim.withAlpha(alpha));
+            g.drawText(t.category.toUpperCase(), row, juce::Justification::centredLeft);
+            inner.removeFromTop(4.0f);
         }
         if (!t.mixer)
         {
-            g.setColour(t.enabled ? juce::Colours::red.brighter(0.4f) : juce::Colours::black.withAlpha(0.5f));
-            g.fillEllipse(r.getX() + 8.0f, r.getY() + 8.0f, 12.0f, 12.0f);
+            g.setColour(t.enabled ? (t.selected ? look::accent : look::good) : juce::Colour(0xff4a4f57));
+            g.fillEllipse(ledBounds(t).toFloat());
         }
-        g.setColour(textColour.withAlpha(t.enabled ? 1.0f : 0.6f));
-        g.setFont(juce::FontOptions(13.0f));
-        g.drawFittedText(t.name, r.toNearestInt().reduced(6, 4).withTrimmedTop(16), juce::Justification::centred, 2);
+        g.setColour(look::text.withAlpha(alpha));
+        g.setFont(juce::FontOptions(t.selected ? 16.0f : 13.0f, juce::Font::bold));
+        if (t.compact)
+            g.drawFittedText(t.name, inner.toNearestInt().withTrimmedRight(12), juce::Justification::centredLeft, 1);
+        else
+            g.drawFittedText(t.name, inner.removeFromTop(t.selected ? 22.0f : 34.0f).toNearestInt(),
+                             juce::Justification::topLeft, 2);
+        if (t.selected && t.summary.isNotEmpty())
+        {
+            g.setFont(juce::FontOptions(11.0f));
+            g.setColour(look::text.withAlpha(0.7f * alpha));
+            g.drawFittedText(t.summary, inner.toNearestInt(), juce::Justification::topLeft, 2);
+        }
     }
 
     Tile blockTile(const sm::ChainBlockRef& ref, size_t node, int path) const
@@ -298,10 +408,24 @@ private:
         Tile t;
         t.slotId = ref.slotId;
         t.name = displayName(info, blind);
+        t.category = sm::toString(info.category);
         t.colour = categoryColour(info.category);
         t.enabled = ref.store->enabled.load();
         t.mixer = ref.typeId == sm::blocks::mixerTypeId;
+        if (t.mixer)
+        {
+            t.name = "Mix";
+            t.category = "A / B";
+        }
         t.selection = {ref.slotId, node, path, false};
+        t.selected = ref.slotId == selection.slotId;
+        // The selected block shows its first settings, e.g. "Gain 6.5 · Master 5.0".
+        juce::StringArray parts;
+        for (size_t i = 0; i < info.parameters.size() && parts.size() < 2; ++i)
+            if (info.parameters[i].curve != sm::ParameterCurve::Toggle)
+                parts.add(juce::String(info.parameters[i].name) + " "
+                          + juce::String(info.parameters[i].toText(ref.store->get(i))));
+        t.summary = parts.joinIntoString(juce::String(juce::CharPointer_UTF8(" \xc2\xb7 ")));
         return t;
     }
 
@@ -315,9 +439,9 @@ private:
         splitBoxes.clear();
         splitNodes.clear();
         nodeCentres.clear();
-        constexpr int tileW = 96, tileH = 64, gap = 10;
+        constexpr int tileW = 100, tileH = 86, bigW = 150, bigH = 104, gap = 18, pathW = 92, pathH = 40;
         const int midY = getHeight() / 2;
-        int x = gap;
+        int x = inOutWidth;
 
         for (size_t n = 0; n < chain.nodes.size(); ++n)
         {
@@ -325,53 +449,64 @@ private:
             if (node.kind == sm::ChainNode::Kind::Block)
             {
                 auto t = blockTile(node.block, n, -1);
-                t.bounds = {x, midY - tileH / 2, tileW, tileH};
+                const int w = t.selected ? bigW : tileW, h = t.selected ? bigH : tileH;
+                t.bounds = {x, midY - h / 2, w, h};
                 tiles.push_back(t);
                 nodeCentres.push_back(t.bounds.getCentreX());
-                x += tileW + gap;
+                x += w + gap;
                 continue;
             }
 
+            // A split: paths A and B as two rows of small tiles, then the mixer.
             const int boxX = x;
-            x += gap / 2;
+            x += 8;
             const size_t longest = std::max<size_t>({node.pathA.size(), node.pathB.size(), 1});
             for (int p = 0; p < 2; ++p)
             {
                 const auto& path = p == 0 ? node.pathA : node.pathB;
-                const int y = p == 0 ? midY - tileH - gap / 2 : midY + gap / 2;
-                int px = x;
+                const int y = p == 0 ? midY - pathH - 4 : midY + 4;
+                int px = x + 16; // room for the path letter
                 if (path.empty())
                 {
                     Tile t;
-                    t.name = p == 0 ? "Path A: empty" : "Path B: empty";
+                    t.name = "empty";
+                    t.compact = true;
                     t.selection = {0, n, p, true};
-                    t.bounds = {px, y, tileW, tileH};
+                    t.selected = selection.emptyPath && selection.node == n && selection.path == p;
+                    t.bounds = {px, y, pathW, pathH};
                     tiles.push_back(t);
                 }
                 for (const auto& ref : path)
                 {
                     auto t = blockTile(ref, n, p);
-                    t.bounds = {px, y, tileW, tileH};
+                    t.compact = true;
+                    t.bounds = {px, y, pathW, pathH};
                     tiles.push_back(t);
-                    px += tileW + gap;
+                    px += pathW + 6;
                 }
             }
-            x += static_cast<int>(longest) * (tileW + gap);
+            x += 16 + static_cast<int>(longest) * (pathW + 6) + 4;
             auto mixer = blockTile(node.mixer, n, -1);
-            mixer.bounds = {x, midY - tileH / 2, 60, tileH};
+            mixer.compact = true;
+            mixer.bounds = {x, midY - pathH / 2, 48, pathH};
             tiles.push_back(mixer);
-            x += 60 + gap / 2;
-            splitBoxes.push_back({boxX, midY - tileH - gap, x - boxX, 2 * tileH + 2 * gap});
+            x += 48 + 8;
+            splitBoxes.push_back({boxX, midY - pathH - 12, x - boxX, 2 * pathH + 24});
             splitNodes.push_back(n);
             nodeCentres.push_back(splitBoxes.back().getCentreX());
             x += gap;
         }
+        addBounds = {x, midY - 20, 40, 40};
+        x += 40 + gap + inOutWidth;
+
         // Tiles glide from where they were drawn to their new place.
         bool animate = false;
         for (auto& t : tiles)
         {
             const auto it = t.slotId != 0 ? previous.find(t.slotId) : previous.end();
             t.shown = it != previous.end() ? it->second : t.bounds.toFloat();
+            if (it != previous.end() && it->second.toNearestInt().getWidth() != t.bounds.getWidth())
+                t.shown = t.bounds.toFloat().withPosition(it->second.getPosition()); // size changes at once
             animate = animate || t.shown != t.bounds.toFloat();
         }
         if (animate)
@@ -385,6 +520,8 @@ private:
     std::vector<juce::Rectangle<int>> splitBoxes;
     std::vector<size_t> splitNodes; // the node of each split box
     std::vector<int> nodeCentres;   // x of the middle of each top-level node
+    juce::Rectangle<int> addBounds;
+    bool addHover = false;
 
     // Dragging.
     uint32_t pressedSlot = 0;
@@ -415,7 +552,7 @@ public:
             c->setColour(juce::Label::textColourId, textColour);
             addChildComponent(c);
         }
-        title.setFont(juce::FontOptions(16.0f, juce::Font::bold));
+        title.setFont(juce::FontOptions(22.0f, juce::Font::bold));
         addChildComponent(loadIr);
         addChildComponent(builtIn);
     }
@@ -457,6 +594,8 @@ public:
             const float v = store->get(static_cast<size_t>(c->index));
             if (c->slider && !c->slider->isMouseButtonDown())
                 c->slider->setValue(v, juce::dontSendNotification);
+            if (c->slider)
+                c->value.setText(c->slider->getTextFromValue(c->slider->getValue()), juce::dontSendNotification);
             if (c->combo)
                 c->combo->setSelectedItemIndex(static_cast<int>(v), juce::dontSendNotification);
             if (c->toggle)
@@ -468,19 +607,38 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(panelColour.darker(0.15f));
+        // A card; amps get the warm cabinet colours of the mockup.
+        const bool amp = store && info.category == sm::BlockCategory::Amp;
+        const auto r = getLocalBounds().toFloat().reduced(0.5f);
+        g.setColour(amp ? look::ampCard : look::card);
+        g.fillRoundedRectangle(r, 14.0f);
+        if (store)
+        {
+            auto face = r.withTrimmedTop(static_cast<float>(headerHeight));
+            g.saveState();
+            juce::Path clip;
+            clip.addRoundedRectangle(r, 14.0f);
+            g.reduceClipRegion(clip);
+            g.setColour(amp ? look::ampFace : look::card.brighter(0.03f));
+            g.fillRect(face);
+            g.setColour(amp ? look::ampBorder : look::border);
+            g.fillRect(face.withHeight(1.0f));
+            g.restoreState();
+        }
+        g.setColour(amp ? look::ampBorder : look::border);
+        g.drawRoundedRectangle(r, 14.0f, 1.0f);
         if (!store)
         {
             g.setColour(dimText);
-            g.drawText("Select a block to edit it", getLocalBounds(), juce::Justification::centred);
+            g.drawText("Select a block in the chain to edit it", getLocalBounds(), juce::Justification::centred);
         }
     }
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced(10);
-        auto top = area.removeFromTop(26);
-        title.setBounds(top.removeFromLeft(220));
+        auto area = getLocalBounds();
+        auto top = area.removeFromTop(headerHeight).reduced(20, 12);
+        title.setBounds(top.removeFromLeft(260));
         if (isCab)
         {
             builtIn.setBounds(top.removeFromRight(80));
@@ -489,21 +647,29 @@ public:
             top.removeFromRight(10);
             irName.setBounds(top);
         }
-        area.removeFromTop(6);
+        area = area.reduced(16, 10);
 
-        constexpr int w = 92;
-        int x = area.getX();
+        // Controls spread evenly over the face, knobs as large as fit (up to 96 px).
+        if (controls.empty())
+            return;
+        const int count = static_cast<int>(controls.size());
+        const int cellW = std::min(124, area.getWidth() / count);
+        const int knob = std::clamp(std::min(cellW - 12, area.getHeight() - 52), 40, 96);
+        const int spare = area.getWidth() - cellW * count;
+        int x = area.getX() + spare / 2;
         for (auto& c : controls)
         {
-            juce::Rectangle<int> cell{x, area.getY(), w, area.getHeight()};
-            c->label.setBounds(cell.removeFromBottom(20));
+            auto cell = juce::Rectangle<int>{x, area.getY(), cellW, area.getHeight()}.withSizeKeepingCentre(cellW, knob + 44);
+            auto face = cell.removeFromTop(knob);
+            c->label.setBounds(cell.removeFromTop(22));
+            c->value.setBounds(cell.removeFromTop(20));
             if (c->slider)
-                c->slider->setBounds(cell);
+                c->slider->setBounds(face.withSizeKeepingCentre(knob, knob));
             if (c->combo)
-                c->combo->setBounds(cell.withSizeKeepingCentre(w - 6, 26));
+                c->combo->setBounds(face.withSizeKeepingCentre(cellW - 12, 30));
             if (c->toggle)
-                c->toggle->setBounds(cell.withSizeKeepingCentre(w - 6, 26));
-            x += w + 6;
+                c->toggle->setBounds(face.withSizeKeepingCentre(cellW - 12, 30));
+            x += cellW;
         }
     }
 
@@ -511,7 +677,7 @@ private:
     struct Control
     {
         int index = 0;
-        juce::Label label;
+        juce::Label label, value;
         std::unique_ptr<juce::Slider> slider;
         std::unique_ptr<juce::ComboBox> combo;
         std::unique_ptr<juce::ToggleButton> toggle;
@@ -522,10 +688,16 @@ private:
         auto c = std::make_unique<Control>();
         c->index = index;
         const auto spec = info.parameters[static_cast<size_t>(index)];
-        c->label.setText(spec.name, juce::dontSendNotification);
+        c->label.setText(juce::String(spec.name).toUpperCase(), juce::dontSendNotification);
         c->label.setJustificationType(juce::Justification::centred);
-        c->label.setColour(juce::Label::textColourId, dimText);
+        c->label.setFont(juce::FontOptions(12.0f, juce::Font::bold));
+        c->label.setColour(juce::Label::textColourId, textColour.withAlpha(0.85f));
         addAndMakeVisible(c->label);
+        c->value.setJustificationType(juce::Justification::centred);
+        c->value.setFont(juce::FontOptions(12.0f));
+        c->value.setColour(juce::Label::textColourId, dimText);
+        if (spec.curve == sm::ParameterCurve::Linear || spec.curve == sm::ParameterCurve::Logarithmic)
+            addAndMakeVisible(c->value);
 
         auto* control = processor.controlFor(slotId, index);
         auto begin = [control] {
@@ -567,11 +739,13 @@ private:
         case sm::ParameterCurve::Linear:
         case sm::ParameterCurve::Logarithmic:
         {
-            auto s = std::make_unique<juce::Slider>(juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
+            auto s = std::make_unique<juce::Slider>(juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox);
             s->setRange(spec.minValue, spec.maxValue);
             s->setDoubleClickReturnValue(true, spec.defaultValue);
             s->setColour(juce::Slider::rotarySliderFillColourId, accent);
-            s->setTextBoxStyle(juce::Slider::TextBoxBelow, false, 80, 18);
+            s->setColour(juce::Slider::rotarySliderOutlineColourId,
+                         info.category == sm::BlockCategory::Amp ? look::ampBorder : look::border);
+            s->setPopupDisplayEnabled(true, true, nullptr);
             // Knob travel follows the parameter's own curve.
             s->setNormalisableRange({spec.minValue, spec.maxValue,
                                      [spec](double, double, double n) { return static_cast<double>(spec.fromNormalised(static_cast<float>(n))); },
@@ -580,8 +754,9 @@ private:
             s->valueFromTextFunction = [](const juce::String& t) { return t.getDoubleValue(); };
             s->onDragStart = begin;
             s->onDragEnd = end;
-            s->onValueChange = [this, slot, index, slider = s.get()] {
+            s->onValueChange = [this, slot, index, slider = s.get(), value = &c->value] {
                 processor.setBlockParameter(slot, index, static_cast<float>(slider->getValue()));
+                value->setText(slider->getTextFromValue(slider->getValue()), juce::dontSendNotification);
             };
             c->slider = std::move(s);
             addAndMakeVisible(*c->slider);
@@ -614,6 +789,7 @@ private:
         });
     }
 
+    static constexpr int headerHeight = 58;
     SuperModelerProcessor& processor;
     uint32_t slotId = 0;
     sm::BlockInfo info;
@@ -747,12 +923,175 @@ private:
     int shownMidi = -1, silentFrames = 0;
 };
 
+// ---- Side panel ------------------------------------------------------------------------------
+
+/** Cards beside the block controls: the chain's cab IR, host automation of the block, in and out. */
+class SuperModelerEditor::SidePanel final : public juce::Component
+{
+public:
+    explicit SidePanel(SuperModelerProcessor& p) : processor(p)
+    {
+        loadIr.onClick = [this] { chooseImpulse(); };
+        builtIn.onClick = [this] {
+            processor.useBuiltInImpulse(cabSlot);
+            refresh();
+        };
+        for (auto* l : {&cabName, &automation})
+        {
+            l->setColour(juce::Label::textColourId, look::text);
+            l->setJustificationType(juce::Justification::topLeft);
+            addAndMakeVisible(l);
+        }
+        cabName.setFont(juce::FontOptions(14.0f, juce::Font::bold));
+        cabName.setBorderSize({});
+        automation.setFont(juce::FontOptions(13.0f));
+        automation.setBorderSize({});
+        automation.setColour(juce::Label::textColourId, look::text.withAlpha(0.8f));
+        addAndMakeVisible(loadIr);
+        addAndMakeVisible(builtIn);
+
+        auto setUpGain = [this](juce::Slider& s, juce::RangedAudioParameter& param,
+                                std::unique_ptr<juce::SliderParameterAttachment>& attachment) {
+            s.setSliderStyle(juce::Slider::LinearBar);
+            s.setColour(juce::Slider::trackColourId, look::accent.withAlpha(0.55f));
+            s.setColour(juce::Slider::backgroundColourId, look::border);
+            s.setColour(juce::Slider::textBoxTextColourId, look::text);
+            s.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+            s.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+            s.setTextValueSuffix(" dB");
+            attachment = std::make_unique<juce::SliderParameterAttachment>(param, s);
+            addAndMakeVisible(s);
+        };
+        setUpGain(input, *processor.getInputGainParameter(), inputAttachment);
+        setUpGain(output, *processor.getOutputGainParameter(), outputAttachment);
+    }
+
+    void setBlock(uint32_t slot)
+    {
+        blockSlot = slot;
+        refresh();
+    }
+
+    void refresh()
+    {
+        // The first cab in the chain.
+        cabSlot = 0;
+        for (const auto* ref : sm::chain::allBlocks(processor.getLayout()))
+            if (ref->typeId == "cab.ir")
+            {
+                cabSlot = ref->slotId;
+                break;
+            }
+        cabName.setText(cabSlot != 0 ? processor.getImpulseName(cabSlot) : juce::String("No cab in the chain"),
+                        juce::dontSendNotification);
+        loadIr.setEnabled(cabSlot != 0);
+        builtIn.setEnabled(cabSlot != 0);
+
+        juce::StringArray lines;
+        if (const auto* ref = sm::chain::findBlock(processor.getLayout(), blockSlot))
+        {
+            const auto info = infoFor(ref->typeId);
+            for (int i = 0; i < static_cast<int>(info.parameters.size()); ++i)
+                if (const auto* c = processor.controlFor(blockSlot, i))
+                    lines.add(juce::String(info.parameters[static_cast<size_t>(i)].name) + juce::String(juce::CharPointer_UTF8(" \xe2\x86\x92 ")) + c->paramID);
+            if (const auto* c = processor.controlFor(blockSlot, -1))
+                lines.add(juce::String("On/off") + juce::String(juce::CharPointer_UTF8(" \xe2\x86\x92 ")) + c->paramID);
+        }
+        automation.setText(lines.isEmpty() ? juce::String("Select a block") : lines.joinIntoString("\n"),
+                           juce::dontSendNotification);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        for (const auto& [area, title] : {std::pair{cabCard, "CAB"}, std::pair{automationCard, "HOST AUTOMATION"},
+                                          std::pair{gainCard, "INPUT AND OUTPUT"}})
+        {
+            g.setColour(look::card);
+            g.fillRoundedRectangle(area.toFloat(), 12.0f);
+            g.setColour(look::border);
+            g.drawRoundedRectangle(area.toFloat().reduced(0.5f), 12.0f, 1.0f);
+            g.setColour(look::dim);
+            g.setFont(juce::FontOptions(11.0f));
+            g.drawText(title, area.reduced(16, 12).removeFromTop(14), juce::Justification::centredLeft);
+        }
+        g.setColour(look::text);
+        g.setFont(juce::FontOptions(12.0f));
+        g.drawText("Input", inputLabel, juce::Justification::centredLeft);
+        g.drawText("Output", outputLabel, juce::Justification::centredLeft);
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds();
+        cabCard = area.removeFromTop(112);
+        area.removeFromTop(12);
+        gainCard = area.removeFromBottom(150);
+        area.removeFromBottom(12);
+        automationCard = area;
+
+        auto c = cabCard.reduced(16, 12);
+        c.removeFromTop(20);
+        cabName.setBounds(c.removeFromTop(24));
+        c.removeFromTop(8);
+        auto buttons = c.removeFromTop(30);
+        loadIr.setBounds(buttons.removeFromLeft(buttons.getWidth() / 2 - 4));
+        buttons.removeFromLeft(8);
+        builtIn.setBounds(buttons);
+
+        auto a = automationCard.reduced(16, 12);
+        a.removeFromTop(20);
+        automation.setBounds(a);
+
+        auto gn = gainCard.reduced(16, 12);
+        gn.removeFromTop(22);
+        inputLabel = gn.removeFromTop(18);
+        input.setBounds(gn.removeFromTop(26));
+        gn.removeFromTop(8);
+        outputLabel = gn.removeFromTop(18);
+        output.setBounds(gn.removeFromTop(26));
+    }
+
+private:
+    void chooseImpulse()
+    {
+        chooser = std::make_unique<juce::FileChooser>("Load a cabinet impulse response",
+                                                      juce::File::getSpecialLocation(juce::File::userHomeDirectory),
+                                                      "*.wav;*.aif;*.aiff;*.flac");
+        juce::Component::SafePointer<SidePanel> safe(this);
+        const uint32_t slot = cabSlot;
+        chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                             [safe, slot](const juce::FileChooser& fc) {
+                                 if (safe == nullptr || fc.getResult() == juce::File())
+                                     return;
+                                 const auto error = safe->processor.loadImpulseFile(slot, fc.getResult());
+                                 if (error.isNotEmpty())
+                                     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                                            "IR not loaded", error);
+                                 safe->refresh();
+                             });
+    }
+
+    SuperModelerProcessor& processor;
+    uint32_t blockSlot = 0, cabSlot = 0;
+    juce::Label cabName, automation;
+    juce::TextButton loadIr{"Load IR..."}, builtIn{"Built-in"};
+    juce::Slider input, output;
+    std::unique_ptr<juce::SliderParameterAttachment> inputAttachment, outputAttachment;
+    juce::Rectangle<int> cabCard, automationCard, gainCard, inputLabel, outputLabel;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
 // ---- Editor ----------------------------------------------------------------------------------
+
+namespace
+{
+constexpr int headerHeight = 60, chainHeight = 168;
+}
 
 SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p) : AudioProcessorEditor(p), processor(p)
 {
-    lookAndFeel.setColourScheme(juce::LookAndFeel_V4::getMidnightColourScheme());
-    setLookAndFeel(&lookAndFeel);
+    lookAndFeel = std::make_unique<look::LookAndFeel>();
+    setLookAndFeel(lookAndFeel.get());
 
     chainView = std::make_unique<ChainView>();
     chainView->onSelect = [this](const Selection& s) { select(s); };
@@ -764,58 +1103,45 @@ SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p) : AudioProcesso
         processor.moveBlock(slot, to);
         rebuild();
     };
-    addAndMakeVisible(*chainView);
+    chainView->onAdd = [this](juce::Rectangle<int> area) {
+        showAddMenu({processor.getLayout().nodes.size(), -1, 0}, area);
+    };
+    chainView->onMenu = [this](const Selection& s, juce::Point<int> at) { showBlockMenu(s, at); };
+    chainView->onDelete = [this] { removeSelected(); };
+    chainViewport.setViewedComponent(chainView.get(), false);
+    chainViewport.setScrollBarsShown(false, true);
+    chainViewport.setScrollBarThickness(6);
+    addAndMakeVisible(chainViewport);
 
     panel = std::make_unique<ParameterPanel>(processor);
     addAndMakeVisible(*panel);
+    side = std::make_unique<SidePanel>(processor);
+    addAndMakeVisible(*side);
 
     tunerView = std::make_unique<TunerView>(processor);
     addChildComponent(*tunerView);
     tunerButton.setClickingTogglesState(true);
-    tunerButton.setColour(juce::TextButton::buttonOnColourId, accent.darker(0.3f));
     tunerButton.setTooltip("Tune up; the output is muted while the tuner is open");
     tunerButton.onClick = [this] {
         const bool on = tunerButton.getToggleState();
         tunerView->setVisible(on);
-        chainView->setVisible(!on);
         panel->setVisible(!on);
+        side->setVisible(!on);
     };
     addAndMakeVisible(tunerButton);
 
-    addButton.onClick = [this] { showAddMenu(); };
-    removeButton.onClick = [this] {
-        processor.removeBlock(selection.slotId);
+    previousPreset.onClick = [this] {
+        processor.stepPreset(-1);
         select({});
     };
-    leftButton.onClick = [this] { moveSelected(-1); };
-    rightButton.onClick = [this] { moveSelected(+1); };
-    splitButton.onClick = [this] {
-        const auto pos = insertPosition();
-        processor.addSplit(pos.path < 0 ? pos.node : pos.node + 1);
-        rebuild();
-    };
-    unsplitButton.onClick = [this] {
-        processor.removeSplit(selection.node);
+    nextPreset.onClick = [this] {
+        processor.stepPreset(+1);
         select({});
     };
-    for (auto* b : {&addButton, &removeButton, &leftButton, &rightButton, &splitButton, &unsplitButton})
-        addAndMakeVisible(b);
-
-    loadPresetButton.onClick = [this] { loadPresetFile(); };
-    savePresetButton.onClick = [this] { savePresetFile(); };
-    loadPresetButton.setTooltip("Load a preset file from anywhere");
-    savePresetButton.setTooltip("Write the current sound to a preset file anywhere");
-    previousPreset.onClick = [this] { processor.stepPreset(-1); select({}); };
-    nextPreset.onClick = [this] { processor.stepPreset(+1); select({}); };
+    savePreset.setColour(juce::TextButton::textColourOffId, look::accent);
     savePreset.onClick = [this] { saveToLibrary(); };
-    deletePreset.onClick = [this] { deleteFromLibrary(); };
-    favouriteToggle.onClick = [this] {
-        if (const auto index = processor.getCurrentPresetIndex())
-        {
-            processor.getPresetLibrary().setFavourite(*index, favouriteToggle.getToggleState());
-            refreshPresetMenu();
-        }
-    };
+    presetOptions.setTooltip("Favourite, delete, import and export presets, blind mode");
+    presetOptions.onClick = [this] { showPresetMenu(); };
     presetMenu.setTextWhenNothingSelected("No preset");
     presetMenu.onChange = [this] {
         const int id = presetMenu.getSelectedId();
@@ -828,35 +1154,14 @@ SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p) : AudioProcesso
     };
     for (juce::Component* c : {static_cast<juce::Component*>(&previousPreset), static_cast<juce::Component*>(&presetMenu),
                                static_cast<juce::Component*>(&nextPreset), static_cast<juce::Component*>(&savePreset),
-                               static_cast<juce::Component*>(&deletePreset), static_cast<juce::Component*>(&favouriteToggle)})
+                               static_cast<juce::Component*>(&presetOptions)})
         addAndMakeVisible(c);
-    blindToggle.setToggleState(processor.isBlindMode(), juce::dontSendNotification);
-    blindToggle.setTooltip("Listening tests: show blocks by category only, not by model");
-    blindToggle.onClick = [this] {
-        processor.setBlindMode(blindToggle.getToggleState());
-        rebuild();
-    };
-    for (juce::Component* c : {static_cast<juce::Component*>(&loadPresetButton),
-                               static_cast<juce::Component*>(&savePresetButton), static_cast<juce::Component*>(&blindToggle)})
-        addAndMakeVisible(c);
-
-    auto setUpGain = [this](juce::Slider& s, juce::Label& l, juce::RangedAudioParameter& param,
-                            std::unique_ptr<juce::SliderParameterAttachment>& attachment) {
-        s.setSliderStyle(juce::Slider::LinearHorizontal);
-        s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 70, 20);
-        attachment = std::make_unique<juce::SliderParameterAttachment>(param, s);
-        l.setColour(juce::Label::textColourId, dimText);
-        addAndMakeVisible(s);
-        addAndMakeVisible(l);
-    };
-    setUpGain(inputSlider, inputLabel, *processor.getInputGainParameter(), inputAttachment);
-    setUpGain(outputSlider, outputLabel, *processor.getOutputGainParameter(), outputAttachment);
 
     setResizable(true, true);
-    setResizeLimits(880, 460, 2400, 1200);
-    setSize(960, 520);
+    setResizeLimits(960, 600, 2400, 1400);
+    setSize(1200, 760);
     rebuild();
-    startTimerHz(15);
+    startTimerHz(30);
 }
 
 SuperModelerEditor::~SuperModelerEditor()
@@ -867,49 +1172,80 @@ SuperModelerEditor::~SuperModelerEditor()
 
 void SuperModelerEditor::paint(juce::Graphics& g)
 {
-    g.fillAll(background);
-    g.setColour(textColour);
+    g.fillAll(look::background);
+    auto header = getLocalBounds().removeFromTop(headerHeight);
+    g.setColour(look::header);
+    g.fillRect(header);
+    g.setColour(look::border);
+    g.fillRect(header.removeFromBottom(1));
+
+    // Logo.
     g.setFont(juce::FontOptions(18.0f, juce::Font::bold));
-    g.drawText("SuperModeler", 12, 8, 200, 28, juce::Justification::centredLeft);
+    g.setColour(look::text);
+    g.drawText("Super", 20, 0, 60, headerHeight, juce::Justification::centredLeft);
+    const int superWidth = juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(), "Super");
+    g.setColour(look::accent);
+    g.drawText("Modeler", 20 + superWidth, 0, 90, headerHeight, juce::Justification::centredLeft);
+
+    // Chain strip and its caption.
+    auto chainArea = getLocalBounds().withTrimmedTop(headerHeight).removeFromTop(chainHeight);
+    g.setColour(look::strip);
+    g.fillRect(chainArea);
+    g.setColour(look::border);
+    g.fillRect(chainArea.removeFromBottom(1));
+    g.setColour(look::dim);
+    g.setFont(juce::FontOptions(11.0f));
+    g.drawText(juce::String(juce::CharPointer_UTF8("SIGNAL CHAIN \xc2\xb7 drag a block to move it, click its light to switch it, right-click for more")),
+               chainArea.reduced(20, 0).removeFromTop(34), juce::Justification::centredLeft);
+
+    // Meters: IN and OUT bars with their level in dB.
+    auto meters = meterArea;
+    for (const auto& [name, db] : {std::pair{"IN", inputLevelDb}, std::pair{"OUT", outputLevelDb}})
+    {
+        auto row = meters.removeFromTop(meters.getHeight() / (name[0] == 'I' ? 2 : 1));
+        auto text = row.removeFromTop(12);
+        g.setColour(look::dim);
+        g.setFont(juce::FontOptions(10.0f));
+        g.drawText(name, text, juce::Justification::centredLeft);
+        g.drawText(db > -90.0f ? juce::String(juce::roundToInt(db)) + " dB" : juce::String("-inf"), text,
+                   juce::Justification::centredRight);
+        auto bar = row.removeFromTop(6).toFloat();
+        g.setColour(look::border);
+        g.fillRoundedRectangle(bar, 3.0f);
+        const float fill = juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 60.0f);
+        g.setColour(db > -1.0f ? juce::Colour(0xffd96a5a) : (db > -12.0f ? look::accent : look::good));
+        g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * fill), 3.0f);
+    }
 }
 
 void SuperModelerEditor::resized()
 {
-    auto area = getLocalBounds().reduced(10);
-    auto top = area.removeFromTop(32);
-    top.removeFromLeft(170);
-    for (auto* b : {&addButton, &removeButton, &leftButton, &rightButton, &splitButton, &unsplitButton})
-    {
-        const int w = b == &leftButton || b == &rightButton ? 34 : 100;
-        b->setBounds(top.removeFromLeft(w).reduced(2));
-    }
+    auto area = getLocalBounds();
+    auto header = area.removeFromTop(headerHeight).reduced(20, 12);
+    header.removeFromLeft(140); // logo
+    previousPreset.setBounds(header.removeFromLeft(36));
+    header.removeFromLeft(6);
+    presetMenu.setBounds(header.removeFromLeft(300));
+    header.removeFromLeft(6);
+    nextPreset.setBounds(header.removeFromLeft(36));
+    header.removeFromLeft(8);
+    savePreset.setBounds(header.removeFromLeft(70));
+    header.removeFromLeft(6);
+    presetOptions.setBounds(header.removeFromLeft(40));
+    meterArea = header.removeFromRight(130).withSizeKeepingCentre(130, 34);
+    header.removeFromRight(16);
+    tunerButton.setBounds(header.removeFromRight(90));
 
-    area.removeFromTop(4);
-    auto presets = area.removeFromTop(30);
-    previousPreset.setBounds(presets.removeFromLeft(34).reduced(2));
-    presetMenu.setBounds(presets.removeFromLeft(300).reduced(2));
-    nextPreset.setBounds(presets.removeFromLeft(34).reduced(2));
-    presets.removeFromLeft(8);
-    favouriteToggle.setBounds(presets.removeFromLeft(96).reduced(2));
-    savePreset.setBounds(presets.removeFromLeft(80).reduced(2));
-    deletePreset.setBounds(presets.removeFromLeft(70).reduced(2));
-    blindToggle.setBounds(presets.removeFromRight(70).reduced(2));
-    tunerButton.setBounds(presets.removeFromRight(80).reduced(2));
-    savePresetButton.setBounds(presets.removeFromRight(90).reduced(2));
-    loadPresetButton.setBounds(presets.removeFromRight(90).reduced(2));
+    auto chainArea = area.removeFromTop(chainHeight);
+    chainArea.removeFromTop(30);
+    chainViewport.setBounds(chainArea.withTrimmedBottom(4));
+    chainView->setSize(std::max(chainView->getWidth(), chainViewport.getWidth()), chainViewport.getHeight() - 6);
 
-    auto bottom = area.removeFromBottom(30);
-    inputLabel.setBounds(bottom.removeFromLeft(50));
-    inputSlider.setBounds(bottom.removeFromLeft(220));
-    bottom.removeFromLeft(16);
-    outputLabel.setBounds(bottom.removeFromLeft(56));
-    outputSlider.setBounds(bottom.removeFromLeft(220));
-
-    area.removeFromTop(6);
-    tunerView->setBounds(area);
-    chainView->setBounds(area.removeFromTop(area.getHeight() / 2));
-    area.removeFromTop(8);
-    panel->setBounds(area);
+    auto main = area.reduced(20, 16);
+    tunerView->setBounds(main);
+    side->setBounds(main.removeFromRight(260));
+    main.removeFromRight(16);
+    panel->setBounds(main);
 }
 
 void SuperModelerEditor::timerCallback()
@@ -919,7 +1255,17 @@ void SuperModelerEditor::timerCallback()
     if (shownLayoutVersion != processor.getLayoutVersion())
         rebuild();
     panel->refresh();
-    chainView->setLayout(processor.getLayout(), selection); // on/off may follow automation
+    if (!chainView->isDragging())
+        chainView->setLayout(processor.getLayout(), selection); // on/off may follow automation
+
+    // Meters fall about 30 dB a second.
+    auto update = [](float& shown, float peak) {
+        const float db = peak > 1e-5f ? juce::Decibels::gainToDecibels(peak) : -100.0f;
+        shown = std::max(db, shown - 1.0f);
+    };
+    update(inputLevelDb, processor.takeInputPeak());
+    update(outputLevelDb, processor.takeOutputPeak());
+    repaint(meterArea.expanded(2));
 }
 
 void SuperModelerEditor::rebuild()
@@ -936,7 +1282,7 @@ void SuperModelerEditor::rebuild()
         }
     chainView->setLayout(processor.getLayout(), selection);
     panel->show(selection.slotId);
-    updateButtons();
+    side->setBlock(selection.slotId);
 }
 
 void SuperModelerEditor::select(const Selection& s)
@@ -945,36 +1291,32 @@ void SuperModelerEditor::select(const Selection& s)
     rebuild();
 }
 
-void SuperModelerEditor::updateButtons()
+void SuperModelerEditor::removeSelected()
 {
-    const auto& layout = processor.getLayout();
-    const auto* ref = sm::chain::findBlock(layout, selection.slotId);
-    const bool isMixer = ref != nullptr && ref->typeId == sm::blocks::mixerTypeId;
-    const bool inSplit = selection.node < layout.nodes.size() && layout.nodes[selection.node].kind == sm::ChainNode::Kind::Split
-                         && (selection.slotId != 0 || selection.emptyPath);
-    removeButton.setEnabled(ref != nullptr && !isMixer);
-    leftButton.setEnabled(ref != nullptr && !isMixer);
-    rightButton.setEnabled(ref != nullptr && !isMixer);
-    unsplitButton.setEnabled(inSplit);
+    const auto* ref = sm::chain::findBlock(processor.getLayout(), selection.slotId);
+    if (ref == nullptr || ref->typeId == sm::blocks::mixerTypeId)
+        return;
+    processor.removeBlock(selection.slotId);
+    select({});
 }
 
-sm::ChainPosition SuperModelerEditor::insertPosition() const
+sm::ChainPosition SuperModelerEditor::positionAfter(const Selection& s) const
 {
     const auto& layout = processor.getLayout();
-    if (selection.emptyPath)
-        return {selection.node, selection.path, 0};
-    const auto* ref = sm::chain::findBlock(layout, selection.slotId);
+    if (s.emptyPath)
+        return {s.node, s.path, 0};
+    const auto* ref = sm::chain::findBlock(layout, s.slotId);
     if (ref == nullptr)
         return {layout.nodes.size(), -1, 0};
     if (ref->typeId == sm::blocks::mixerTypeId)
-        return {selection.node + 1, -1, 0}; // after the split
-    const auto pos = sm::chain::positionOf(layout, selection.slotId);
+        return {s.node + 1, -1, 0}; // after the split
+    const auto pos = sm::chain::positionOf(layout, s.slotId);
     if (pos->path < 0)
         return {pos->node + 1, -1, 0};
     return {pos->node, pos->path, pos->index + 1};
 }
 
-void SuperModelerEditor::showAddMenu()
+void SuperModelerEditor::showAddMenu(const sm::ChainPosition& at, juce::Rectangle<int> screenArea)
 {
     juce::PopupMenu menu;
     std::map<sm::BlockCategory, juce::PopupMenu> byCategory;
@@ -983,39 +1325,112 @@ void SuperModelerEditor::showAddMenu()
         byCategory[types[i].category].addItem(static_cast<int>(i) + 1, types[i].name);
     for (auto& [category, sub] : byCategory)
         menu.addSubMenu(sm::toString(category), sub);
+    menu.addSeparator();
+    menu.addItem(1000, "A/B split");
 
     juce::Component::SafePointer<SuperModelerEditor> safe(this);
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(addButton), [safe](int result) {
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(screenArea), [safe, at](int result) {
         if (safe == nullptr || result <= 0)
             return;
+        if (result == 1000)
+        {
+            safe->processor.addSplit(at.path < 0 ? at.node : at.node + 1);
+            safe->rebuild();
+            return;
+        }
         const auto& info = sm::blocks::blockTypes()[static_cast<size_t>(result - 1)];
-        const auto slot = safe->processor.addBlock(info.typeId, safe->insertPosition());
+        const auto slot = safe->processor.addBlock(info.typeId, at);
         if (slot != 0)
             safe->select({slot, 0, -1, false});
     });
 }
 
-void SuperModelerEditor::moveSelected(int direction)
+void SuperModelerEditor::showBlockMenu(const Selection& s, juce::Point<int> screenPosition)
 {
-    const auto pos = sm::chain::positionOf(processor.getLayout(), selection.slotId);
-    if (!pos)
-        return;
-    // Positions are given as before the move: "after the next one" is two steps on.
-    sm::ChainPosition to = *pos;
-    if (pos->path < 0)
+    const auto& layout = processor.getLayout();
+    const auto* ref = sm::chain::findBlock(layout, s.slotId);
+    const bool mixer = ref != nullptr && ref->typeId == sm::blocks::mixerTypeId;
+    const bool inSplit = s.node < layout.nodes.size() && layout.nodes[s.node].kind == sm::ChainNode::Kind::Split;
+
+    juce::PopupMenu menu;
+    if (ref != nullptr && !mixer)
     {
-        if (direction < 0 && pos->node == 0)
-            return;
-        to.node = direction < 0 ? pos->node - 1 : pos->node + 2;
+        menu.addItem(1, ref->store->enabled.load() ? "Switch off" : "Switch on");
+        menu.addItem(2, "Remove");
     }
-    else
-    {
-        if (direction < 0 && pos->index == 0)
+    menu.addItem(3, "Add block after...");
+    if (inSplit)
+        menu.addItem(4, "Remove split (keep path A)");
+
+    juce::Component::SafePointer<SuperModelerEditor> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({screenPosition.x, screenPosition.y, 1, 1}),
+                       [safe, s, screenPosition](int result) {
+                           if (safe == nullptr)
+                               return;
+                           auto& proc = safe->processor;
+                           switch (result)
+                           {
+                           case 1:
+                               if (const auto* r = sm::chain::findBlock(proc.getLayout(), s.slotId))
+                                   proc.setBlockEnabled(s.slotId, !r->store->enabled.load());
+                               safe->rebuild();
+                               break;
+                           case 2: safe->removeSelected(); break;
+                           case 3:
+                               safe->showAddMenu(safe->positionAfter(s), {screenPosition.x, screenPosition.y, 1, 1});
+                               break;
+                           case 4:
+                               proc.removeSplit(s.node);
+                               safe->select({});
+                               break;
+                           default: break;
+                           }
+                       });
+}
+
+void SuperModelerEditor::showPresetMenu()
+{
+    const auto current = processor.getCurrentPresetIndex();
+    const auto& entries = processor.getPresetLibrary().entries();
+    const bool favourite = current && processor.getPresetLibrary().isFavourite(*current);
+    juce::PopupMenu menu;
+    menu.addItem(1, "Favourite", current.has_value(), favourite);
+    menu.addItem(2, "Delete preset...", current && !entries[*current].factory);
+    menu.addItem(6, "Show preset folder");
+    menu.addSeparator();
+    menu.addItem(3, "Import preset file...");
+    menu.addItem(4, "Export preset file...");
+    menu.addSeparator();
+    menu.addItem(5, "Blind mode (hide model names)", true, processor.isBlindMode());
+
+    juce::Component::SafePointer<SuperModelerEditor> safe(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(presetOptions), [safe, current, favourite](int result) {
+        if (safe == nullptr)
             return;
-        to.index = direction < 0 ? pos->index - 1 : pos->index + 2;
-    }
-    processor.moveBlock(selection.slotId, to);
-    rebuild();
+        switch (result)
+        {
+        case 1:
+            if (current)
+                safe->processor.getPresetLibrary().setFavourite(*current, !favourite);
+            safe->refreshPresetMenu();
+            break;
+        case 2: safe->deleteFromLibrary(); break;
+        case 3: safe->loadPresetFile(); break;
+        case 4: safe->savePresetFile(); break;
+        case 5:
+            safe->processor.setBlindMode(!safe->processor.isBlindMode());
+            safe->rebuild();
+            break;
+        case 6:
+        {
+            const juce::File folder(safe->processor.getPresetLibrary().getUserFolder().string());
+            folder.createDirectory();
+            folder.startAsProcess();
+            break;
+        }
+        default: break;
+        }
+    });
 }
 
 void SuperModelerEditor::loadPresetFile()
@@ -1119,10 +1534,6 @@ void SuperModelerEditor::refreshPresetMenu()
     else
         presetMenu.setText(processor.getPresetName().isEmpty() ? "Untitled" : processor.getPresetName(),
                            juce::dontSendNotification);
-    const bool isUser = current && !entries[*current].factory;
-    deletePreset.setEnabled(isUser);
-    favouriteToggle.setEnabled(current.has_value());
-    favouriteToggle.setToggleState(current && library.isFavourite(*current), juce::dontSendNotification);
 }
 
 void SuperModelerEditor::saveToLibrary()

@@ -97,6 +97,8 @@ void SuperModelerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     engine.setOutputGainDb(outputGain->get());
 
     const bool stereoIn = getTotalNumInputChannels() > 1;
+    if (getTotalNumInputChannels() > 0)
+        raisePeak(inputPeak, buffer.getMagnitude(0, 0, buffer.getNumSamples()));
     const bool tunerOn = tunerActive.load(std::memory_order_relaxed);
     if (tunerOn && getTotalNumInputChannels() > 0)
         tuner.push(buffer.getReadPointer(0), buffer.getNumSamples()); // the dry guitar, before input gain
@@ -108,6 +110,15 @@ void SuperModelerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
         for (int ch = 0; ch < getTotalNumOutputChannels(); ++ch)
             buffer.applyGainRamp(ch, 0, buffer.getNumSamples(), outputMuted ? 0.0f : 1.0f, mute ? 0.0f : 1.0f);
     outputMuted = mute;
+    raisePeak(outputPeak, buffer.getMagnitude(0, buffer.getNumSamples()));
+}
+
+void SuperModelerProcessor::raisePeak(std::atomic<float>& peak, float value) noexcept
+{
+    float current = peak.load(std::memory_order_relaxed);
+    while (value > current && !peak.compare_exchange_weak(current, value, std::memory_order_relaxed))
+    {
+    }
 }
 
 void SuperModelerProcessor::setTunerActive(bool on) noexcept
