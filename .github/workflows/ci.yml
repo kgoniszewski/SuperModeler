@@ -91,11 +91,19 @@ jobs:
         run: |
           mkdir -p clapval && cd clapval
           gh release download 0.4.1 -R free-audio/clap-validator -p '*mac*'
-          for f in *; do case "$f" in *.tar.gz) tar xzf "$f";; *.zip) unzip -q "$f";; esac; done
-          validator=$(find . -type f -name clap-validator | head -1)
+          # The release archive may hold another archive; unpack until nothing is left to unpack.
+          for pass in 1 2 3; do
+            find . -type f \( -name '*.tar.gz' -o -name '*.tgz' -o -name '*.tar' -o -name '*.zip' \) | while read -r f; do
+              case "$f" in *.zip) unzip -oq "$f" -d "$(dirname "$f")";; *) tar xf "$f" -C "$(dirname "$f")";; esac
+              rm "$f"
+            done
+          done
+          find . -print
+          validator=$(find "$PWD" -type f -name 'clap-validator*' | head -1)
+          test -n "$validator" || { echo "clap-validator binary not found"; exit 1; }
           chmod +x "$validator"
           cd ..
-          "clapval/$validator" validate "$ARTEFACTS/CLAP/SuperModeler.clap"
+          "$validator" validate "$ARTEFACTS/CLAP/SuperModeler.clap"
 
       - name: Upload build
         uses: actions/upload-artifact@v7
