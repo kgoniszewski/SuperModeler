@@ -15,7 +15,7 @@ struct BiquadCoefficients
     /** Butterworth-style RBJ low-pass. */
     static BiquadCoefficients lowPass(double sampleRate, double frequency, double q = 0.7071067811865476)
     {
-        const double w = 2.0 * std::numbers::pi * frequency / sampleRate;
+        const double w = omega(sampleRate, frequency);
         const double alpha = std::sin(w) / (2.0 * q);
         const double c = std::cos(w);
         return normalise((1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0, 1.0 + alpha, -2.0 * c, 1.0 - alpha);
@@ -23,7 +23,7 @@ struct BiquadCoefficients
 
     static BiquadCoefficients highPass(double sampleRate, double frequency, double q = 0.7071067811865476)
     {
-        const double w = 2.0 * std::numbers::pi * frequency / sampleRate;
+        const double w = omega(sampleRate, frequency);
         const double alpha = std::sin(w) / (2.0 * q);
         const double c = std::cos(w);
         return normalise((1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0, 1.0 + alpha, -2.0 * c, 1.0 - alpha);
@@ -33,7 +33,7 @@ struct BiquadCoefficients
     static BiquadCoefficients peak(double sampleRate, double frequency, double q, double gainDb)
     {
         const double a = std::pow(10.0, gainDb / 40.0);
-        const double w = 2.0 * std::numbers::pi * frequency / sampleRate;
+        const double w = omega(sampleRate, frequency);
         const double alpha = std::sin(w) / (2.0 * q);
         const double c = std::cos(w);
         return normalise(1.0 + alpha * a, -2.0 * c, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * c, 1.0 - alpha / a);
@@ -43,7 +43,7 @@ struct BiquadCoefficients
     static BiquadCoefficients lowShelf(double sampleRate, double frequency, double gainDb)
     {
         const double a = std::pow(10.0, gainDb / 40.0);
-        const double w = 2.0 * std::numbers::pi * frequency / sampleRate;
+        const double w = omega(sampleRate, frequency);
         const double c = std::cos(w);
         const double beta = std::sin(w) * std::sqrt(2.0 * a); // 2 sqrt(A) alpha at S = 1
         return normalise(a * ((a + 1.0) - (a - 1.0) * c + beta), 2.0 * a * ((a - 1.0) - (a + 1.0) * c),
@@ -55,7 +55,7 @@ struct BiquadCoefficients
     static BiquadCoefficients highShelf(double sampleRate, double frequency, double gainDb)
     {
         const double a = std::pow(10.0, gainDb / 40.0);
-        const double w = 2.0 * std::numbers::pi * frequency / sampleRate;
+        const double w = omega(sampleRate, frequency);
         const double c = std::cos(w);
         const double beta = std::sin(w) * std::sqrt(2.0 * a);
         return normalise(a * ((a + 1.0) + (a - 1.0) * c + beta), -2.0 * a * ((a - 1.0) + (a + 1.0) * c),
@@ -77,6 +77,16 @@ struct BiquadCoefficients
     }
 
 private:
+    /**
+     * Angular frequency, kept below Nyquist: a corner set in Hz (a tone stack's 6 kHz, say) can lie
+     * above it at very low sample rates, where the formulas would give an unstable filter.
+     */
+    static double omega(double sampleRate, double frequency) noexcept
+    {
+        const double f = frequency < 1.0 ? 1.0 : (frequency > 0.49 * sampleRate ? 0.49 * sampleRate : frequency);
+        return 2.0 * std::numbers::pi * f / sampleRate;
+    }
+
     static BiquadCoefficients normalise(double b0, double b1, double b2, double a0, double a1, double a2)
     {
         return {b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0};

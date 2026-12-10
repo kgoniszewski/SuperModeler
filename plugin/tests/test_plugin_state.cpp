@@ -34,7 +34,7 @@ TEST_CASE("Plug-in state round-trips the chain, values, IR and automation")
     a.setBlockEnabled(delay, true);
     REQUIRE(a.controlFor(2, 0) != nullptr); // auto-assigned to a host control
     REQUIRE(a.controlFor(2, 0)->getName(100) == "US Tweed Bass Volume");
-    REQUIRE(a.controlFor(delay, -1)->getName(100) == "Digital Delay 2 On");
+    REQUIRE(a.controlFor(delay, -1)->getName(100) == "Digital Delay On");
 
     juce::MemoryBlock state;
     a.getStateInformation(state);

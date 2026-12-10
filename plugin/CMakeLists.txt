@@ -4,7 +4,7 @@ juce_add_plugin(SuperModeler
     BUNDLE_ID org.supermodeler.SuperModeler
     PLUGIN_MANUFACTURER_CODE Smdl
     PLUGIN_CODE Smd1
-    FORMATS AU AUv3 VST3 Standalone
+    FORMATS AU AUv3 Standalone
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
@@ -12,7 +12,6 @@ juce_add_plugin(SuperModeler
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
     AU_MAIN_TYPE kAudioUnitType_Effect
-    VST3_CATEGORIES Fx Distortion
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "SuperModeler needs audio input to process your guitar."
     HARDENED_RUNTIME_ENABLED TRUE
@@ -30,7 +29,6 @@ target_sources(SuperModeler PRIVATE
 target_compile_definitions(SuperModeler PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
-    JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_DISPLAY_SPLASH_SCREEN=0)
 
 target_link_libraries(SuperModeler
