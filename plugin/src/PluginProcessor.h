@@ -8,6 +8,7 @@
 #include "sm/core/Engine.h"
 #include "sm/core/Preset.h"
 #include "sm/core/PresetLibrary.h"
+#include "sm/dsp/PitchDetector.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -104,6 +105,22 @@ public:
     bool isBlindMode() const noexcept { return blindMode; }
     void setBlindMode(bool on) noexcept { blindMode = on; }
 
+    /** Peak levels since the last call (linear), for the editor's meters; any thread. */
+    float takeInputPeak() noexcept { return inputPeak.exchange(0.0f); }
+    float takeOutputPeak() noexcept { return outputPeak.exchange(0.0f); }
+
+    // ---- Tuner ----
+
+    /** The tuner analyses the input only while active (it costs about 1% of a core). */
+    void setTunerActive(bool on) noexcept;
+    bool isTunerActive() const noexcept { return tunerActive.load(); }
+    /** While the tuner is active, silence the output (default on). */
+    void setTunerMutes(bool on) noexcept { tunerMutes.store(on); }
+    bool doesTunerMute() const noexcept { return tunerMutes.load(); }
+    sm::dsp::PitchDetector::Reading getTunerReading() const noexcept { return tuner.latest(); }
+    /** Reference pitch for A4, 430..450 Hz. Message thread; kept for the session. */
+    double tunerReference = 440.0;
+
     /** Bumped on every structural change, so editors know to rebuild. */
     int getLayoutVersion() const noexcept { return layoutVersion; }
 
@@ -128,6 +145,13 @@ private:
     std::vector<std::optional<sm::AutomationTarget>> automation;
     std::string presetName;
     int layoutVersion = 0;
+
+    std::atomic<float> inputPeak{0.0f}, outputPeak{0.0f};
+    static void raisePeak(std::atomic<float>& peak, float value) noexcept;
+
+    sm::dsp::PitchDetector tuner;
+    std::atomic<bool> tunerActive{false}, tunerMutes{true};
+    bool outputMuted = false; // audio thread: muted at the end of the last block
 
     sm::PresetLibrary library;
     std::string presetKey; // library key of the current preset, or empty

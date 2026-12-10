@@ -9,11 +9,16 @@
 #include <memory>
 #include <vector>
 
+namespace look
+{
+class LookAndFeel;
+}
+
 /**
- * M2 editor, generated from the block descriptions:
- *  - a chain view (blocks in series, A/B splits as two rows) with add, remove, move and split
- *  - a panel with a control for every parameter of the selected block
- * The final hand-designed editor arrives in M4.
+ * M4 editor (layout from the mockup):
+ *  - header: preset < list > Save, preset menu, tuner, level meters
+ *  - the chain: tiles to select, drag, switch on and off (the light) and right-click; + adds a block
+ *  - the selected block's controls as knobs, with cab, host automation and in/out at the side
  */
 class SuperModelerEditor final : public juce::AudioProcessorEditor, private juce::Timer
 {
@@ -36,14 +41,17 @@ public:
 private:
     class ChainView;
     class ParameterPanel;
+    class TunerView;
+    class SidePanel;
 
     void timerCallback() override;
     void rebuild();
     void select(const Selection& s);
-    void showAddMenu();
-    void moveSelected(int direction);
-    void updateButtons();
-    sm::ChainPosition insertPosition() const;
+    void showAddMenu(const sm::ChainPosition& at, juce::Rectangle<int> screenArea);
+    void showBlockMenu(const Selection& s, juce::Point<int> screenPosition);
+    void showPresetMenu();
+    void removeSelected();
+    sm::ChainPosition positionAfter(const Selection& s) const;
     void loadPresetFile();
     void savePresetFile();
     void refreshPresetMenu();
@@ -51,25 +59,26 @@ private:
     void deleteFromLibrary();
 
     SuperModelerProcessor& processor;
-    juce::LookAndFeel_V4 lookAndFeel;
+    std::unique_ptr<look::LookAndFeel> lookAndFeel;
     Selection selection;
     int shownLayoutVersion = -1;
 
     std::unique_ptr<ChainView> chainView;
+    juce::Viewport chainViewport;
     std::unique_ptr<ParameterPanel> panel;
-    juce::TextButton addButton{"Add block"}, removeButton{"Remove"}, leftButton{"<"}, rightButton{">"},
-        splitButton{"Add split"}, unsplitButton{"Remove split"};
-    juce::TextButton loadPresetButton{"Import..."}, savePresetButton{"Export..."};
-    juce::TextButton previousPreset{"<"}, nextPreset{">"}, savePreset{"Save..."}, deletePreset{"Delete"};
-    juce::ToggleButton favouriteToggle{"Favourite"};
+    std::unique_ptr<SidePanel> side;
+    std::unique_ptr<TunerView> tunerView;
+
+    juce::TextButton previousPreset{"<"}, nextPreset{">"}, savePreset{"Save"}, presetOptions{"..."};
+    juce::TextButton tunerButton{"Tuner"};
     juce::ComboBox presetMenu;
     int shownPresetVersion = -1;
     std::unique_ptr<juce::AlertWindow> dialog;
-    juce::ToggleButton blindToggle{"Blind"};
     std::unique_ptr<juce::FileChooser> presetChooser;
-    juce::Slider inputSlider, outputSlider;
-    juce::Label inputLabel{{}, "Input"}, outputLabel{{}, "Output"};
-    std::unique_ptr<juce::SliderParameterAttachment> inputAttachment, outputAttachment;
+
+    // Meters: peak hold with a fall, in dBFS.
+    float inputLevelDb = -100.0f, outputLevelDb = -100.0f;
+    juce::Rectangle<int> meterArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SuperModelerEditor)
 };

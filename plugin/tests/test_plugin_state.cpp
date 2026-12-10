@@ -3,6 +3,8 @@
 #include "../src/PluginProcessor.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
+#include <cmath>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 using Catch::Matchers::WithinAbs;
@@ -133,4 +135,39 @@ TEST_CASE("Factory presets are built in, load, and step round in order")
     SuperModelerProcessor q;
     q.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     REQUIRE(q.getCurrentPresetIndex() == size_t{1});
+}
+
+TEST_CASE("The tuner reads the input and mutes the output while active")
+{
+    Juce juce;
+    SuperModelerProcessor p;
+    p.prepareToPlay(48000.0, 256);
+    double t = 0.0;
+    auto run = [&](int blocks) {
+        juce::AudioBuffer<float> buffer(2, 256);
+        juce::MidiBuffer midi;
+        float peak = 0.0f;
+        for (int b = 0; b < blocks; ++b)
+        {
+            buffer.clear();
+            for (int i = 0; i < 256; ++i, t += 1.0 / 48000.0)
+                buffer.setSample(0, i, 0.3f * static_cast<float>(std::sin(2.0 * 3.141592653589793 * 110.0 * t)));
+            p.processBlock(buffer, midi);
+            if (b > 0) // the first block ramps
+                peak = std::max(peak, buffer.getMagnitude(0, 256));
+        }
+        return peak;
+    };
+
+    REQUIRE(run(40) > 0.01f);
+    REQUIRE(p.getTunerReading().frequency == 0.0f); // not analysed while off
+
+    p.setTunerActive(true);
+    REQUIRE(run(40) == 0.0f);
+    REQUIRE_THAT(p.getTunerReading().frequency, WithinAbs(110.0, 0.1));
+
+    p.setTunerMutes(false);
+    REQUIRE(run(4) > 0.01f);
+    p.setTunerActive(false);
+    REQUIRE(run(4) > 0.01f);
 }

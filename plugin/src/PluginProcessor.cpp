@@ -84,6 +84,7 @@ void SuperModelerProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
     engine.setInputGainDb(inputGain->get());
     engine.setOutputGainDb(outputGain->get());
     engine.prepare({sampleRate, samplesPerBlock, getTotalNumOutputChannels()});
+    tuner.prepare(sampleRate);
     applyImpulses();
     setLatencySamples(engine.getLatencySamples());
 }
@@ -95,7 +96,35 @@ void SuperModelerProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce:
     engine.setOutputGainDb(outputGain->get());
 
     const bool stereoIn = getTotalNumInputChannels() > 1;
+    if (getTotalNumInputChannels() > 0)
+        raisePeak(inputPeak, buffer.getMagnitude(0, 0, buffer.getNumSamples()));
+    const bool tunerOn = tunerActive.load(std::memory_order_relaxed);
+    if (tunerOn && getTotalNumInputChannels() > 0)
+        tuner.push(buffer.getReadPointer(0), buffer.getNumSamples()); // the dry guitar, before input gain
     engine.process({buffer.getArrayOfWritePointers(), getTotalNumOutputChannels(), buffer.getNumSamples()}, stereoIn);
+
+    // Mute for tuning with a short ramp, so switching doesn't click.
+    const bool mute = tunerOn && tunerMutes.load(std::memory_order_relaxed);
+    if (mute || outputMuted)
+        for (int ch = 0; ch < getTotalNumOutputChannels(); ++ch)
+            buffer.applyGainRamp(ch, 0, buffer.getNumSamples(), outputMuted ? 0.0f : 1.0f, mute ? 0.0f : 1.0f);
+    outputMuted = mute;
+    raisePeak(outputPeak, buffer.getMagnitude(0, buffer.getNumSamples()));
+}
+
+void SuperModelerProcessor::raisePeak(std::atomic<float>& peak, float value) noexcept
+{
+    float current = peak.load(std::memory_order_relaxed);
+    while (value > current && !peak.compare_exchange_weak(current, value, std::memory_order_relaxed))
+    {
+    }
+}
+
+void SuperModelerProcessor::setTunerActive(bool on) noexcept
+{
+    if (on && !tunerActive.load())
+        tuner.clearReading(); // no stale note from the last time
+    tunerActive.store(on);
 }
 
 void SuperModelerProcessor::timerCallback()

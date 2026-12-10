@@ -45,6 +45,12 @@ same loudness. Step through them with **<** and **>** or pick one from the list.
 the current sound in `~/Music/SuperModeler/Presets` (optionally in a sub-folder); **Import...** and
 **Export...** read and write a `.smpreset` file anywhere. See `resources/presets/factory/README.md`.
 
+## Tuner
+
+**Tuner** in the editor shows the note, cents and frequency of the dry input (40 Hz to 1.4 kHz, so
+drop tunings and bass work too) and mutes the output while it is open. A4 can be set from 430 to
+450 Hz. The analysis (YIN) runs only while the tuner is open.
+
 ## Offline rendering
 
 `sm_render` runs a WAV file (or a generated sine) through a model and prints the CPU cost:
