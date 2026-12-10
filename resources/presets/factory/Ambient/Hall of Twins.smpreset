@@ -1,0 +1,83 @@
+{
+ "automation": [],
+ "chain": [
+  {
+   "enabled": true,
+   "params": {
+    "threshold": -70.0
+   },
+   "slot": 1,
+   "type": "dyn.noise_gate"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "attack": 10.0,
+    "level": 9.0,
+    "ratio": 4.0,
+    "release": 150.0,
+    "threshold": -28.0
+   },
+   "slot": 2,
+   "type": "dyn.compressor"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "bass": 4.0,
+    "bright": 0.0,
+    "middle": 5.0,
+    "treble": 6.0,
+    "volume": 3.0
+   },
+   "slot": 3,
+   "type": "amp.us_clean_twin"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "level": 0.0
+   },
+   "slot": 4,
+   "type": "cab.ir"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "depth": 60.0,
+    "mix": 35.0,
+    "rate": 0.800000011920929,
+    "tone": 8000.0
+   },
+   "slot": 5,
+   "type": "mod.chorus"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "feedback": 45.0,
+    "mix": 30.0,
+    "time": 450.0,
+    "tone": 6000.0
+   },
+   "slot": 6,
+   "type": "delay.digital"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "damping": 6000.0,
+    "decay": 6.0,
+    "mix": 40.0,
+    "predelay": 20.0
+   },
+   "slot": 7,
+   "type": "reverb.hall"
+  }
+ ],
+ "format": "supermodeler-preset",
+ "input_gain_db": 0.0,
+ "name": "Hall of Twins",
+ "output_gain_db": -0.20000000298023224,
+ "version": 1
+}

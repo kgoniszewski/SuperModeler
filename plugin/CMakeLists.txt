@@ -17,10 +17,19 @@ juce_add_plugin(SuperModeler
     MICROPHONE_PERMISSION_TEXT "SuperModeler needs audio input to process your guitar."
     HARDENED_RUNTIME_ENABLED TRUE
     HARDENED_RUNTIME_OPTIONS com.apple.security.device.audio-input
-    # The AUv3 extension is always sandboxed; it needs these to record and to open an IR file
-    # the user picks.
+    # The AUv3 extension is always sandboxed; it needs these to record, to open an IR file the user
+    # picks and to keep user presets in ~/Music/SuperModeler/Presets.
     APP_SANDBOX_ENABLED TRUE
-    APP_SANDBOX_OPTIONS com.apple.security.device.audio-input com.apple.security.files.user-selected.read-only)
+    APP_SANDBOX_OPTIONS com.apple.security.device.audio-input com.apple.security.files.user-selected.read-only
+        com.apple.security.assets.music.read-write)
+
+# Factory presets, written by sm_factory_presets; index.txt gives their order and categories.
+file(GLOB SM_FACTORY_PRESETS CONFIGURE_DEPENDS
+    ${PROJECT_SOURCE_DIR}/resources/presets/factory/*/*.smpreset)
+juce_add_binary_data(SuperModelerPresets
+    HEADER_NAME SuperModelerPresets.h
+    NAMESPACE SuperModelerPresets
+    SOURCES ${PROJECT_SOURCE_DIR}/resources/presets/factory/index.txt ${SM_FACTORY_PRESETS})
 
 clap_juce_extensions_plugin(TARGET SuperModeler
     CLAP_ID "org.supermodeler.SuperModeler"
@@ -40,6 +49,7 @@ target_compile_definitions(SuperModeler PUBLIC
 target_link_libraries(SuperModeler
     PRIVATE
         sm_core
+        SuperModelerPresets
         juce::juce_audio_utils
     PUBLIC
         juce::juce_recommended_config_flags

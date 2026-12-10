@@ -2,6 +2,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+#include "SuperModelerPresets.h"
+
 #include <algorithm>
 #include <cstring>
 
@@ -38,6 +40,12 @@ SuperModelerProcessor::SuperModelerProcessor()
         addParameter(control);
     }
 
+    loadFactoryPresets();
+    library.setUserFolder(juce::File::getSpecialLocation(juce::File::userMusicDirectory)
+                              .getChildFile("SuperModeler")
+                              .getChildFile("Presets")
+                              .getFullPathName()
+                              .toStdString());
     applyPreset(defaultPreset());
     startTimerHz(2); // frees retired chains
 }
@@ -349,6 +357,8 @@ sm::Preset SuperModelerProcessor::makePreset() const
 void SuperModelerProcessor::applyPreset(const sm::Preset& preset)
 {
     presetName = preset.name;
+    presetKey.clear();
+    ++presetVersion;
     *inputGain = preset.inputGainDb;
     *outputGain = preset.outputGainDb;
     layout = preset.layout;
@@ -357,6 +367,76 @@ void SuperModelerProcessor::applyPreset(const sm::Preset& preset)
     // A preset without an automation map (new or hand-written) gets one.
     const bool hasMap = std::any_of(automation.begin(), automation.end(), [](const auto& a) { return a.has_value(); });
     layoutChanged(!hasMap);
+}
+
+// ---- Preset library ----------------------------------------------------------------------------
+
+void SuperModelerProcessor::loadFactoryPresets()
+{
+    // index.txt lists "Category/Name.smpreset" in browser order; the files are embedded by name.
+    auto resource = [](const juce::String& fileName) -> juce::String {
+        for (int i = 0; i < SuperModelerPresets::namedResourceListSize; ++i)
+            if (fileName == SuperModelerPresets::originalFilenames[i])
+            {
+                int size = 0;
+                if (const auto* data = SuperModelerPresets::getNamedResource(SuperModelerPresets::namedResourceList[i], size))
+                    return juce::String::fromUTF8(data, size);
+            }
+        return {};
+    };
+    for (const auto& line : juce::StringArray::fromLines(resource("index.txt")))
+    {
+        const auto entry = line.trim();
+        if (entry.isEmpty())
+            continue;
+        const auto category = entry.upToFirstOccurrenceOf("/", false, false);
+        const bool added = library.addFactory(category.toStdString(),
+                                              resource(entry.fromFirstOccurrenceOf("/", false, false)).toStdString());
+        jassertquiet(added);
+    }
+}
+
+juce::String SuperModelerProcessor::loadLibraryPreset(size_t index)
+{
+    std::string error;
+    const auto preset = library.load(index, error);
+    if (!preset)
+        return error;
+    applyPreset(*preset);
+    presetKey = library.entries()[index].key;
+    return {};
+}
+
+void SuperModelerProcessor::stepPreset(int delta)
+{
+    const auto count = library.entries().size();
+    if (count == 0)
+        return;
+    const size_t step = delta > 0 ? 1 : count - 1; // modulo count
+    const auto current = getCurrentPresetIndex();
+    size_t next = current ? (*current + step) % count : (delta > 0 ? 0 : count - 1);
+    // A file that no longer reads is skipped, not shown as an error while stepping.
+    for (size_t tries = 0; tries < count; ++tries, next = (next + step) % count)
+        if (loadLibraryPreset(next).isEmpty())
+            return;
+}
+
+juce::String SuperModelerProcessor::saveUserPreset(const juce::String& name, const juce::String& category)
+{
+    std::string error;
+    const auto index = library.save(makePreset(), name.trim().toStdString(), category.trim().toStdString(), error);
+    if (!index)
+        return error.empty() ? juce::String("the preset was saved but not found") : juce::String(error);
+    presetName = library.entries()[*index].name;
+    presetKey = library.entries()[*index].key;
+    ++presetVersion;
+    return {};
+}
+
+void SuperModelerProcessor::rescanPresets()
+{
+    library.rescan();
+    ++presetVersion;
 }
 
 void SuperModelerProcessor::getStateInformation(juce::MemoryBlock& destData)
@@ -380,6 +460,14 @@ void SuperModelerProcessor::setStateInformation(const void* data, int sizeInByte
     if (auto preset = sm::fromJson(text, error))
     {
         applyPreset(*preset);
+        // The state doesn't record where the sound came from; a library preset of the same name is
+        // the best guess, so next/previous carry on from there.
+        for (const auto& e : library.entries())
+            if (e.name == presetName)
+            {
+                presetKey = e.key;
+                break;
+            }
         return;
     }
     DBG("SuperModeler: state not loaded: " << error);

@@ -1,0 +1,60 @@
+{
+ "automation": [],
+ "chain": [
+  {
+   "enabled": true,
+   "params": {
+    "threshold": -70.0
+   },
+   "slot": 1,
+   "type": "dyn.noise_gate"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "bass": 5.0,
+    "middle": 5.0,
+    "presence": 5.0,
+    "treble": 6.0,
+    "volume": 4.0
+   },
+   "slot": 2,
+   "type": "amp.us_tweed_bass"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "level": 0.0
+   },
+   "slot": 3,
+   "type": "cab.ir"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "decay": 4.0,
+    "dwell": 7.0,
+    "mix": 45.0,
+    "tone": 3500.0
+   },
+   "slot": 4,
+   "type": "reverb.spring"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "feedback": 20.0,
+    "mix": 15.0,
+    "time": 300.0,
+    "tone": 6000.0
+   },
+   "slot": 5,
+   "type": "delay.digital"
+  }
+ ],
+ "format": "supermodeler-preset",
+ "input_gain_db": 0.0,
+ "name": "Spring Swamp",
+ "output_gain_db": -8.0,
+ "version": 1
+}

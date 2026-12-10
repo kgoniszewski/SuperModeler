@@ -1,0 +1,48 @@
+{
+ "automation": [],
+ "chain": [
+  {
+   "enabled": true,
+   "params": {
+    "threshold": -70.0
+   },
+   "slot": 1,
+   "type": "dyn.noise_gate"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "bass": 5.0,
+    "cut": 3.0,
+    "treble": 6.5,
+    "volume": 3.0
+   },
+   "slot": 2,
+   "type": "amp.brit_top_boost"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "level": 0.0
+   },
+   "slot": 3,
+   "type": "cab.ir"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "damping": 6000.0,
+    "decay": 2.5,
+    "mix": 15.0,
+    "predelay": 20.0
+   },
+   "slot": 4,
+   "type": "reverb.hall"
+  }
+ ],
+ "format": "supermodeler-preset",
+ "input_gain_db": 0.0,
+ "name": "Chime",
+ "output_gain_db": -1.7000000476837158,
+ "version": 1
+}
