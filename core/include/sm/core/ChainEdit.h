@@ -44,6 +44,12 @@ bool remove(ChainLayout& layout, uint32_t slotId);
  * from position 4 to 2 puts it before the block now at 2, which moves one place on.
  */
 bool move(ChainLayout& layout, uint32_t slotId, ChainPosition to);
+/**
+ * Swaps a block for another type in the same place, e.g. one amp model for another. The block keeps
+ * its slot id and on/off state; its parameters start at the new type's defaults. False for an unknown
+ * type or slot, and for mixers (a split's mixer can't be swapped, nor a block swapped for one).
+ */
+bool replace(ChainLayout& layout, uint32_t slotId, std::string_view typeId);
 
 /** Adds an empty A/B split before top-level node `node`; returns the mixer's slot id. */
 uint32_t insertSplit(ChainLayout& layout, size_t node);

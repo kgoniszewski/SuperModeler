@@ -269,6 +269,36 @@ void SuperModelerProcessor::moveBlock(uint32_t slotId, const sm::ChainPosition& 
         layoutChanged(false);
 }
 
+bool SuperModelerProcessor::replaceBlock(uint32_t slotId, std::string_view typeId)
+{
+    const auto* old = sm::chain::findBlock(layout, slotId);
+    if (old == nullptr || old->typeId == typeId || !sm::chain::replace(layout, slotId, typeId))
+        return false;
+
+    // Host controls keep the knobs both types share (Treble stays on its control); the others
+    // are freed and the new type's remaining knobs take free controls.
+    const auto info = sm::blocks::createBlock(typeId)->getInfo();
+    automation.resize(numControls);
+    for (auto& a : automation)
+        if (a && a->slotId == slotId && a->parameterId != sm::AutomationTarget::enabledId
+            && info.indexOf(a->parameterId) < 0)
+            a.reset();
+    for (const auto& spec : info.parameters)
+    {
+        const bool mapped = std::any_of(automation.begin(), automation.end(), [&](const auto& a) {
+            return a && a->slotId == slotId && a->parameterId == spec.id;
+        });
+        if (mapped)
+            continue;
+        if (auto free = std::find_if(automation.begin(), automation.end(), [](const auto& a) { return !a.has_value(); });
+            free != automation.end())
+            *free = sm::AutomationTarget{slotId, spec.id};
+    }
+    impulses.erase(slotId);
+    layoutChanged(false);
+    return true;
+}
+
 uint32_t SuperModelerProcessor::addSplit(size_t node)
 {
     const auto id = sm::chain::insertSplit(layout, node);

@@ -171,3 +171,47 @@ TEST_CASE("The tuner reads the input and mutes the output while active")
     p.setTunerActive(false);
     REQUIRE(run(4) > 0.01f);
 }
+
+TEST_CASE("The amp model selector swaps the amp in place; shared knobs keep their host controls")
+{
+    Juce juce;
+    SuperModelerProcessor p;
+    p.prepareToPlay(48000.0, 256);
+
+    const uint32_t amp = 2; // the default chain's amp: US Tweed Bass
+    REQUIRE(sm::chain::findBlock(p.getLayout(), amp)->typeId == "amp.us_tweed_bass");
+    const auto before = sm::chain::positionOf(p.getLayout(), amp);
+    auto* trebleControl = p.controlFor(amp, 1);
+    auto* onControl = p.controlFor(amp, -1);
+    REQUIRE(trebleControl != nullptr);
+    p.setBlockEnabled(amp, false);
+    const int version = p.getLayoutVersion();
+
+    REQUIRE(p.replaceBlock(amp, "amp.brit_800"));
+    REQUIRE(p.getLayoutVersion() != version);
+    const auto* ref = sm::chain::findBlock(p.getLayout(), amp);
+    REQUIRE(ref->typeId == "amp.brit_800");
+    REQUIRE(sm::chain::positionOf(p.getLayout(), amp)->node == before->node);
+    REQUIRE_FALSE(ref->store->enabled.load());
+    REQUIRE_THAT(blockValue(p, amp, "gain"), WithinAbs(6.0, 1e-6)); // new model's default
+
+    // Treble and the on switch stay on their host controls, now named for the new model.
+    REQUIRE(p.controlFor(amp, 1) == trebleControl);
+    REQUIRE(trebleControl->getName(100) == "Brit 800 Treble");
+    REQUIRE(p.controlFor(amp, -1) == onControl);
+    // Every knob of the new model has a host control (Gain and Master took free ones).
+    for (int i = 0; i < 6; ++i)
+        REQUIRE(p.controlFor(amp, i) != nullptr);
+
+    // The same model again, an unknown one or a non-amp slot change nothing.
+    REQUIRE_FALSE(p.replaceBlock(amp, "amp.brit_800"));
+    REQUIRE_FALSE(p.replaceBlock(amp, "amp.nope"));
+    REQUIRE_FALSE(p.replaceBlock(999, "amp.brit_800"));
+
+    // The swap survives a state round trip.
+    juce::MemoryBlock state;
+    p.getStateInformation(state);
+    SuperModelerProcessor q;
+    q.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    REQUIRE(sm::chain::findBlock(q.getLayout(), amp)->typeId == "amp.brit_800");
+}
