@@ -98,9 +98,16 @@ jobs:
               rm "$f"
             done
           done
-          find . -print
-          validator=$(find "$PWD" -type f -name 'clap-validator*' | head -1)
-          test -n "$validator" || { echo "clap-validator binary not found"; exit 1; }
+          # The plug-in is arm64 only, so the validator must run as arm64 too (an x86_64 one can't load it).
+          validator=""
+          for candidate in $(find "$PWD" -type f -name 'clap-validator*'); do
+            if lipo -archs "$candidate" 2>/dev/null | grep -q arm64; then validator="$candidate"; break; fi
+          done
+          if [ -z "$validator" ]; then
+            echo "No arm64 clap-validator in the release; building it from source"
+            cargo install --locked --git https://github.com/free-audio/clap-validator --tag 0.4.1 --root "$PWD/cargo"
+            validator="$PWD/cargo/bin/clap-validator"
+          fi
           chmod +x "$validator"
           cd ..
           "$validator" validate "$ARTEFACTS/CLAP/SuperModeler.clap"
