@@ -49,12 +49,5 @@ if(SM_BUILD_PLUGIN)
         GIT_TAG 9.0.7
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(JUCE)
-    # CLAP: JUCE has no CLAP target of its own; the free-audio extensions wrap the JUCE plug-in.
-    FetchContent_Declare(clap_juce_extensions
-        GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git
-        GIT_TAG 6da5b6dc5b3c342c99409410c2251c3f95a0b761
-        GIT_SUBMODULES_RECURSE TRUE
-        PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch_clap_juce_extensions.cmake)
-    FetchContent_MakeAvailable(clap_juce_extensions)
     add_subdirectory(plugin)
 endif()

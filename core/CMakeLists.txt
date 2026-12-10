@@ -29,7 +29,7 @@ target_include_directories(sm_core PUBLIC include)
 target_link_libraries(sm_core PRIVATE nlohmann_json::nlohmann_json)
 target_compile_features(sm_core PUBLIC cxx_std_20)
 
-# Linked into shared plug-in binaries (VST3, AUv3 extension).
+# Linked into shared plug-in binaries (AUv3 extension).
 set_target_properties(sm_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(MSVC)

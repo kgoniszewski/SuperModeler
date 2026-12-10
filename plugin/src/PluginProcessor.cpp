@@ -63,7 +63,7 @@ sm::Preset SuperModelerProcessor::defaultPreset()
     sm::chain::append(preset.layout, "amp.us_tweed_bass");
     sm::chain::append(preset.layout, "cab.ir");
     // Every control at its default and every block on, so a new instance matches the defaults the
-    // host controls report (CLAP hosts and validators check this).
+    // host controls report (hosts and validators may check this).
     return preset; // automation is filled in by auto-assignment
 }
 
