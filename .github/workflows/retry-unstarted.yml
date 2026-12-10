@@ -1,0 +1,46 @@
+name: Retry jobs that never got a runner
+
+# GitHub's hosted macOS arm64 runners are sometimes short of capacity. A job that waits too long
+# for one ends (cancelled or failed) with "The job was not acquired by Runner of type hosted" or
+# "The job was not started because it repeatedly failed to be acquired", before any step has run:
+# it says nothing about the code. Such jobs are re-run automatically, at most twice; a
+# job that ran and failed is never re-run here.
+#
+# workflow_run workflows run from the default branch, so this works once it is on main.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Re-run jobs that were never picked up by a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          unstarted=0
+          for job in $(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
+                         --jq '.jobs[] | select((.conclusion == "cancelled" or .conclusion == "failure") and (.steps | length) == 0) | .id'); do
+            # GitHub words it either way: "not acquired by Runner" or "repeatedly failed to be acquired".
+            if gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message' | grep -qiE "not acquired by Runner|failed to be acquired"; then
+              echo "Job $job never got a runner"
+              unstarted=1
+            fi
+          done
+          if [ "$unstarted" = 1 ]; then
+            gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"
+            echo "Re-run requested (attempt $((ATTEMPT + 1)))"
+          else
+            echo "No job was left without a runner; nothing to re-run"
+          fi
