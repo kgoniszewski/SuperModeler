@@ -140,9 +140,12 @@ private:
 };
 
 /**
- * Spring reverb tank, grey-box: per channel one spring = dispersion (a cascade of stretched
- * first-order all-passes, giving the chirp), a round-trip delay with feedback, and a low-pass at
- * the spring's cut-off. Dwell drives the tank through a soft clipper, like the driver tube. Stereo.
+ * Spring reverb tank, grey-box: per channel three springs of different lengths, each = dispersion
+ * (a cascade of stretched first-order all-passes, giving the chirp), an all-pass diffuser that
+ * smears each round trip, a round-trip delay with feedback, and a low-pass at the spring's cut-off.
+ * Three incommensurate springs (as in a real three-spring tank) and the diffuser keep the echoes
+ * from lining up into a steady flutter tone. Dwell drives the tank through a soft clipper, like
+ * the driver tube. Stereo.
  */
 class SpringReverbBlock final : public Block
 {
@@ -156,28 +159,31 @@ public:
     void process(AudioView audio) noexcept override;
     double getTailSeconds() const noexcept override;
 
+    static constexpr int numSprings = 3; // per channel
     static constexpr int numAllpasses = 30;
     static constexpr int maxStretch = 32;
     static constexpr double allpassCoeff = 0.6;
     static constexpr double dispersionCutoff = 4000.0; // Hz, sets the stretch factor
+    static constexpr double diffuserGain = 0.6;
 
 private:
     struct Spring
     {
-        dsp::DelayLine loop;
-        size_t length = 1;
+        dsp::DelayLine loop, diffuser;
+        size_t length = 1, diffuserLength = 1;
         float apX[numAllpasses][maxStretch] = {};
         float apY[numAllpasses][maxStretch] = {};
         double lowPass = 0.0, highPass = 0.0, highPassIn = 0.0;
+        double feedbackGain = 0.0;
         float feedback = 0.0f;
     };
 
-    float runSpring(Spring& s, float input, double lowPassCoeff, double feedbackGain) noexcept;
+    float runSpring(Spring& s, float input, double lowPassCoeff) noexcept;
 
     double fs = 48000.0;
     int stretch = 6;
     int apPos = 0;
-    Spring springs[2];
+    Spring springs[2][numSprings];
     SmoothedValue wet, dry, drive;
 };
 
