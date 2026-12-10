@@ -81,6 +81,35 @@ TEST_CASE("Every block processes a guitar-level signal and stays finite at any s
     }
 }
 
+TEST_CASE("Every block stays finite at odd and extreme sample rates")
+{
+    // Hosts and validators try rates from 1 kHz to 768 kHz; filter corners above Nyquist must not blow up.
+    for (const double rate : {1000.0, 1234.57, 2000.0, 4000.0, 8000.0, 11025.0, 22050.0, 192000.0, 768000.0})
+        for (const auto& info : sm::blocks::blockTypes())
+        {
+            INFO(info.typeId << " at " << rate << " Hz");
+            auto block = sm::blocks::createBlock(info.typeId);
+            const int channels = info.stereo ? 2 : 1;
+            block->prepare({rate, 256, channels});
+            std::vector<float> l(256), r(256);
+            float* ptrs[] = {l.data(), r.data()};
+            uint32_t seed = 1;
+            bool finite = true;
+            for (int b = 0; b < 20 && finite; ++b)
+            {
+                for (int i = 0; i < 256; ++i)
+                {
+                    seed = seed * 1664525u + 1013904223u;
+                    l[static_cast<size_t>(i)] = r[static_cast<size_t>(i)] = static_cast<float>(seed >> 8) / 8388608.0f - 1.0f;
+                }
+                block->process({ptrs, channels, 256});
+                for (int i = 0; i < 256; ++i)
+                    finite = finite && std::isfinite(l[static_cast<size_t>(i)]) && std::isfinite(r[static_cast<size_t>(i)]);
+            }
+            REQUIRE(finite);
+        }
+}
+
 TEST_CASE("Block parameters clamp and are found by id")
 {
     sm::blocks::VolumeBlock volume;
