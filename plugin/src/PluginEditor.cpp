@@ -2,6 +2,7 @@
 #include "PluginEditor.h"
 
 #include "Look.h"
+#include "sm/blocks/AmpModels.h"
 
 #include <map>
 
@@ -555,6 +556,18 @@ public:
         title.setFont(juce::FontOptions(22.0f, juce::Font::bold));
         addChildComponent(loadIr);
         addChildComponent(builtIn);
+
+        // The amp model selector: swaps the amp in place, keeping its spot in the chain.
+        for (size_t i = 0; i < sm::blocks::ampModels().size(); ++i)
+            model.addItem(sm::blocks::ampModels()[i].info.name, static_cast<int>(i) + 1);
+        model.setTooltip("Amp model");
+        model.onChange = [this] {
+            const int i = model.getSelectedItemIndex();
+            if (i >= 0 && i < static_cast<int>(sm::blocks::ampModels().size()))
+                processor.replaceBlock(slotId, sm::blocks::ampModels()[static_cast<size_t>(i)].info.typeId);
+            // The editor's timer sees the new layout and shows the new model's knobs.
+        };
+        addChildComponent(model);
     }
 
     void show(uint32_t newSlot)
@@ -563,7 +576,10 @@ public:
         controls.clear();
         const auto* ref = sm::chain::findBlock(processor.getLayout(), slotId);
         isCab = ref != nullptr && ref->typeId == "cab.ir";
+        // In blind mode the model stays hidden, so no selector either.
+        isAmp = ref != nullptr && sm::blocks::findAmpModel(ref->typeId) != nullptr && !processor.isBlindMode();
         title.setVisible(ref != nullptr);
+        model.setVisible(isAmp);
         loadIr.setVisible(isCab);
         builtIn.setVisible(isCab);
         irName.setVisible(isCab);
@@ -576,7 +592,11 @@ public:
 
         info = infoFor(ref->typeId);
         store = ref->store;
-        title.setText(displayName(info, processor.isBlindMode()), juce::dontSendNotification);
+        title.setText(isAmp ? juce::String("Amp") : displayName(info, processor.isBlindMode()), juce::dontSendNotification);
+        if (isAmp)
+            for (size_t i = 0; i < sm::blocks::ampModels().size(); ++i)
+                if (sm::blocks::ampModels()[i].info.typeId == ref->typeId)
+                    model.setSelectedItemIndex(static_cast<int>(i), juce::dontSendNotification);
         for (size_t i = 0; i < info.parameters.size(); ++i)
             controls.push_back(makeControl(static_cast<int>(i)));
         refresh();
@@ -638,7 +658,13 @@ public:
     {
         auto area = getLocalBounds();
         auto top = area.removeFromTop(headerHeight).reduced(20, 12);
-        title.setBounds(top.removeFromLeft(260));
+        if (isAmp)
+        {
+            title.setBounds(top.removeFromLeft(70));
+            model.setBounds(top.removeFromLeft(240).withSizeKeepingCentre(240, 32));
+        }
+        else
+            title.setBounds(top.removeFromLeft(260));
         if (isCab)
         {
             builtIn.setBounds(top.removeFromRight(80));
@@ -795,8 +821,9 @@ private:
     sm::BlockInfo info;
     std::shared_ptr<sm::ParameterStore> store;
     std::vector<std::unique_ptr<Control>> controls;
-    bool isCab = false;
+    bool isCab = false, isAmp = false;
     juce::Label title, irName;
+    juce::ComboBox model;
     juce::TextButton loadIr{"Load IR..."}, builtIn{"Built-in"};
     std::unique_ptr<juce::FileChooser> chooser;
 };

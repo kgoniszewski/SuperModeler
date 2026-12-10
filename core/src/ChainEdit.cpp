@@ -152,6 +152,29 @@ bool move(ChainLayout& layout, uint32_t slotId, ChainPosition to)
     return true;
 }
 
+bool replace(ChainLayout& layout, uint32_t slotId, std::string_view typeId)
+{
+    if (typeId == blocks::mixerTypeId)
+        return false;
+    const auto* current = findBlock(layout, slotId);
+    if (current == nullptr || current->typeId == blocks::mixerTypeId)
+        return false;
+    auto fresh = makeBlock(slotId, typeId);
+    if (!fresh)
+        return false;
+    fresh->store->enabled = current->store->enabled.load();
+    for (auto& node : layout.nodes)
+    {
+        if (node.kind == ChainNode::Kind::Block && node.block.slotId == slotId)
+            node.block = std::move(*fresh);
+        for (auto* path : {&node.pathA, &node.pathB})
+            for (auto& b : *path)
+                if (b.slotId == slotId)
+                    b = std::move(*fresh);
+    }
+    return true;
+}
+
 uint32_t insertSplit(ChainLayout& layout, size_t node)
 {
     auto mixer = makeBlock(nextSlotId(layout), blocks::mixerTypeId);

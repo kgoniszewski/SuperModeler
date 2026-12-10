@@ -59,6 +59,8 @@ public:
     uint32_t appendBlock(std::string_view typeId);
     void removeBlock(uint32_t slotId);
     void moveBlock(uint32_t slotId, const sm::ChainPosition& to);
+    /** Swaps a block for another type in place (the amp model selector); host controls follow by parameter id. */
+    bool replaceBlock(uint32_t slotId, std::string_view typeId);
     uint32_t addSplit(size_t node);
     void removeSplit(size_t node);
 

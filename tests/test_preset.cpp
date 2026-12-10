@@ -95,6 +95,39 @@ TEST_CASE("Moving a block in front of another shifts the rest on, in series and 
     REQUIRE(sm::chain::positionOf(layout, cab)->node == 1);
 }
 
+TEST_CASE("Replacing a block swaps its type in place and keeps its slot and switch")
+{
+    sm::ChainLayout layout;
+    const auto gate = sm::chain::append(layout, "dyn.noise_gate");
+    const auto amp = sm::chain::append(layout, "amp.us_clean_twin");
+    const auto cab = sm::chain::append(layout, "cab.ir");
+    const auto* ref = sm::chain::findBlock(layout, amp);
+    ref->store->set(0, 9.0f);
+    ref->store->enabled = false;
+
+    REQUIRE(sm::chain::replace(layout, amp, "amp.cali_recto_modern"));
+    REQUIRE(types(layout) == std::vector<std::string>{"dyn.noise_gate", "amp.cali_recto_modern", "cab.ir"});
+    ref = sm::chain::findBlock(layout, amp);
+    REQUIRE(ref != nullptr);
+    REQUIRE_FALSE(ref->store->enabled.load());
+    REQUIRE(ref->store->size() == 7);
+    REQUIRE(value(layout, amp, "gain") == 6.0f); // the new model's default, not the old Volume 9
+    REQUIRE(sm::chain::nextSlotId(layout) == cab + 1);
+
+    // Inside a split path too.
+    sm::chain::insertSplit(layout, 2);
+    REQUIRE(sm::chain::move(layout, amp, {2, 1, 0}));
+    REQUIRE(sm::chain::replace(layout, amp, "amp.brit_800"));
+    REQUIRE(layout.nodes[1].pathB.at(0).typeId == "amp.brit_800");
+
+    // Unknown types, unknown slots and mixers are refused and change nothing.
+    REQUIRE_FALSE(sm::chain::replace(layout, amp, "amp.nope"));
+    REQUIRE_FALSE(sm::chain::replace(layout, 999, "amp.brit_800"));
+    REQUIRE_FALSE(sm::chain::replace(layout, gate, sm::blocks::mixerTypeId));
+    REQUIRE_FALSE(sm::chain::replace(layout, layout.nodes[1].mixer.slotId, "amp.brit_800"));
+    REQUIRE(types(layout) == std::vector<std::string>{"dyn.noise_gate", "amp.brit_800", "util.mixer", "cab.ir"});
+}
+
 TEST_CASE("Presets round-trip through JSON: chain, values, switches, IRs and automation")
 {
     sm::Preset preset;
