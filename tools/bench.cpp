@@ -126,11 +126,13 @@ int main(int argc, char** argv)
     };
     for (const auto& model : sm::blocks::ampModels())
         benchChain({"dyn.noise_gate", model.info.typeId, "cab.ir"}, "gate, " + model.info.name + ", cab");
-    for (const auto& type : {"dyn.compressor", "drive.green", "eq.parametric", "delay.digital"})
+    for (const auto& type : {"dyn.compressor", "drive.green", "eq.parametric", "mod.chorus", "delay.digital", "reverb.spring", "reverb.hall"})
         benchChain({type}, sm::blocks::createBlock(type)->getInfo().name + " alone");
     // The budget case: an amp, a cab and four effects.
     benchChain({"dyn.compressor", "drive.green", "amp.cali_recto_modern", "cab.ir", "eq.parametric", "delay.digital"},
                "comp, drive, Recto, cab, EQ, delay");
+    benchChain({"drive.green", "amp.us_clean_twin", "cab.ir", "mod.chorus", "delay.digital", "reverb.hall"},
+               "drive, Twin, cab, chorus, delay, hall");
 
     // The parts, each fed with the signal it sees in the chain.
     sm::dsp::Oversampler os;

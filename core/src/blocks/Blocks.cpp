@@ -343,7 +343,9 @@ const std::vector<Entry>& registry()
             v.push_back({m.info, [&m](std::shared_ptr<ParameterStore> store) {
                              return std::make_unique<TubeAmpBlock>(m, std::move(store));
                          }});
-        for (auto e : {entry<CabBlock>(), entry<ParametricEqBlock>(), entry<DelayBlock>(), entry<VolumeBlock>()})
+        for (auto e : {entry<CabBlock>(), entry<ParametricEqBlock>(), entry<ChorusBlock>(),
+                        entry<DelayBlock>(), entry<SpringReverbBlock>(), entry<HallReverbBlock>(),
+                        entry<VolumeBlock>()})
             v.push_back(std::move(e));
         return v;
     }();

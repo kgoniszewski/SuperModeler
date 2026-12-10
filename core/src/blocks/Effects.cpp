@@ -266,4 +266,329 @@ void ParametricEqBlock::process(AudioView audio) noexcept
     }
 }
 
+// ---- Chorus ----------------------------------------------------------------------------------
+
+BlockInfo ChorusBlock::describe()
+{
+    return {"mod.chorus",
+            "Chorus",
+            BlockCategory::Modulation,
+            true,
+            {ParameterSpec::logarithmic("rate", "Rate", 0.1f, 5.0f, 0.8f, "Hz"),
+             ParameterSpec::linear("depth", "Depth", 0.0f, 100.0f, 50.0f, "%"),
+             ParameterSpec::linear("mix", "Mix", 0.0f, 100.0f, 50.0f, "%"),
+             ParameterSpec::logarithmic("tone", "Tone", 2000.0f, 20000.0f, 8000.0f, "Hz")}};
+}
+
+ChorusBlock::ChorusBlock(std::shared_ptr<ParameterStore> store) : Block(describe(), std::move(store)) {}
+
+void ChorusBlock::prepare(const ProcessSpec& spec)
+{
+    fs = spec.sampleRate;
+    for (auto& line : lines)
+        line.prepare(static_cast<size_t>(std::ceil((centreMs + maxSwingMs) * 1e-3 * fs)) + 4);
+    swing.prepare(fs, rampSeconds);
+    wet.prepare(fs, rampSeconds);
+    dry.prepare(fs, rampSeconds);
+    reset();
+}
+
+void ChorusBlock::reset() noexcept
+{
+    for (auto& line : lines)
+        line.reset();
+    phase = 0.0;
+    toneState[0] = toneState[1] = 0.0;
+    swing.setCurrentAndTarget(static_cast<float>(param(depth) * 0.01 * maxSwingMs * 1e-3 * fs));
+    const float m = param(mix) * 0.01f;
+    wet.setCurrentAndTarget(m);
+    dry.setCurrentAndTarget(1.0f - m);
+}
+
+void ChorusBlock::process(AudioView audio) noexcept
+{
+    swing.setTarget(static_cast<float>(param(depth) * 0.01 * maxSwingMs * 1e-3 * fs));
+    const float m = param(mix) * 0.01f;
+    wet.setTarget(m);
+    dry.setTarget(1.0f - m);
+    const double increment = param(rate) / fs;
+    const double toneCoeff = std::exp(-2.0 * std::numbers::pi * std::min<double>(param(tone), 0.45 * fs) / fs);
+    const double centre = centreMs * 1e-3 * fs;
+    const int channels = std::min(audio.numChannels, 2);
+
+    for (int i = 0; i < audio.numSamples; ++i)
+    {
+        const double sw = swing.next();
+        const float w = wet.next(), d = dry.next();
+        for (int ch = 0; ch < channels; ++ch)
+        {
+            const double lfo = std::sin(2.0 * std::numbers::pi * (phase + 0.25 * ch));
+            float* x = audio.channel(ch);
+            lines[ch].push(x[i]);
+            const double delayed = lines[ch].readCubic(centre + sw * lfo);
+            toneState[ch] = (1.0 - toneCoeff) * delayed + toneCoeff * toneState[ch];
+            x[i] = d * x[i] + w * static_cast<float>(toneState[ch]);
+        }
+        phase += increment;
+        if (phase >= 1.0)
+            phase -= 1.0;
+    }
+}
+
+// ---- Spring reverb ---------------------------------------------------------------------------
+
+namespace
+{
+constexpr double springLengthMs[2] = {33.3, 39.7}; // round trip, left and right spring
+}
+
+BlockInfo SpringReverbBlock::describe()
+{
+    return {"reverb.spring",
+            "Spring Reverb",
+            BlockCategory::Reverb,
+            true,
+            {ParameterSpec::knob("dwell", "Dwell", 5.0f),
+             ParameterSpec::logarithmic("decay", "Decay", 0.5f, 6.0f, 2.0f, "s"),
+             ParameterSpec::logarithmic("tone", "Tone", 1500.0f, 6000.0f, 3500.0f, "Hz"),
+             ParameterSpec::linear("mix", "Mix", 0.0f, 100.0f, 25.0f, "%")}};
+}
+
+SpringReverbBlock::SpringReverbBlock(std::shared_ptr<ParameterStore> store) : Block(describe(), std::move(store))
+{
+}
+
+void SpringReverbBlock::prepare(const ProcessSpec& spec)
+{
+    fs = spec.sampleRate;
+    stretch = std::clamp(static_cast<int>(std::lround(fs / (2.0 * dispersionCutoff))), 1, maxStretch);
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        springs[ch].length = static_cast<size_t>(std::lround(springLengthMs[ch] * 1e-3 * fs));
+        springs[ch].loop.prepare(springs[ch].length + 1);
+    }
+    wet.prepare(fs, rampSeconds);
+    dry.prepare(fs, rampSeconds);
+    drive.prepare(fs, rampSeconds);
+    reset();
+}
+
+void SpringReverbBlock::reset() noexcept
+{
+    for (auto& s : springs)
+    {
+        s.loop.reset();
+        for (auto& row : s.apX)
+            std::fill(std::begin(row), std::end(row), 0.0f);
+        for (auto& row : s.apY)
+            std::fill(std::begin(row), std::end(row), 0.0f);
+        s.lowPass = s.highPass = s.highPassIn = 0.0;
+        s.feedback = 0.0f;
+    }
+    apPos = 0;
+    const float m = param(mix) * 0.01f;
+    wet.setCurrentAndTarget(m);
+    dry.setCurrentAndTarget(1.0f - m);
+    drive.setCurrentAndTarget(static_cast<float>(std::pow(10.0, param(dwell) * 0.1))); // 1..10
+}
+
+double SpringReverbBlock::getTailSeconds() const noexcept
+{
+    return param(decay);
+}
+
+float SpringReverbBlock::runSpring(Spring& s, float input, double lowPassCoeff, double feedbackGain) noexcept
+{
+    // Dispersion: stretched all-passes y[n] = a x[n] + x[n-K] - a y[n-K].
+    auto x = input + s.feedback;
+    const auto a = static_cast<float>(allpassCoeff);
+    for (int k = 0; k < numAllpasses; ++k)
+    {
+        const float y = a * x + s.apX[k][apPos] - a * s.apY[k][apPos];
+        s.apX[k][apPos] = x;
+        s.apY[k][apPos] = y;
+        x = y;
+    }
+    const float delayed = s.loop.read(s.length - 1);
+    s.loop.push(x);
+
+    s.lowPass = (1.0 - lowPassCoeff) * delayed + lowPassCoeff * s.lowPass;
+    constexpr double hpPole = 0.995; // about 40 Hz at 48 kHz: keeps the loop free of rumble
+    s.highPass = hpPole * (s.highPass + s.lowPass - s.highPassIn);
+    s.highPassIn = s.lowPass;
+    s.feedback = static_cast<float>(feedbackGain * s.highPass);
+    return static_cast<float>(s.highPass);
+}
+
+void SpringReverbBlock::process(AudioView audio) noexcept
+{
+    const float m = param(mix) * 0.01f;
+    wet.setTarget(m);
+    dry.setTarget(1.0f - m);
+    drive.setTarget(static_cast<float>(std::pow(10.0, param(dwell) * 0.1)));
+    const double lowPassCoeff = std::exp(-2.0 * std::numbers::pi * param(tone) / fs);
+    double feedbackGain[2];
+    for (int ch = 0; ch < 2; ++ch)
+        feedbackGain[ch] =
+            std::pow(10.0, -3.0 * static_cast<double>(springs[ch].length) / (fs * static_cast<double>(param(decay))));
+
+    const int channels = std::min(audio.numChannels, 2);
+    for (int i = 0; i < audio.numSamples; ++i)
+    {
+        const float g = drive.next(), w = wet.next(), d = dry.next();
+        const float norm = 1.0f / std::sqrt(g);
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            float* x = audio.channel(std::min(ch, channels - 1));
+            // The tank driver: a soft clipper, louder and more compressed as Dwell goes up.
+            const float in = std::tanh(g * x[i]) * norm;
+            const float out = runSpring(springs[ch], in, lowPassCoeff, feedbackGain[ch]);
+            if (ch < channels)
+                x[i] = d * x[i] + w * out;
+        }
+        apPos = apPos + 1 == stretch ? 0 : apPos + 1;
+    }
+}
+
+// ---- Hall reverb -----------------------------------------------------------------------------
+
+namespace
+{
+constexpr double hallLineMs[HallReverbBlock::numLines] = {31.1, 37.3, 41.9, 47.5, 53.9, 61.7, 67.3, 73.9};
+constexpr double diffuserMs[HallReverbBlock::numDiffusers] = {4.8, 3.6, 12.7, 9.3};
+constexpr double diffuserGain = 0.6;
+constexpr double modulationMs = 0.25;
+constexpr double modulationHz[4] = {0.51, 0.63, 0.77, 0.91};
+} // namespace
+
+BlockInfo HallReverbBlock::describe()
+{
+    return {"reverb.hall",
+            "Hall Reverb",
+            BlockCategory::Reverb,
+            true,
+            {ParameterSpec::logarithmic("decay", "Decay", 0.5f, 10.0f, 2.5f, "s"),
+             ParameterSpec::linear("predelay", "Pre-delay", 0.0f, static_cast<float>(maxPredelayMs), 20.0f, "ms"),
+             ParameterSpec::logarithmic("damping", "Damping", 1000.0f, 16000.0f, 6000.0f, "Hz"),
+             ParameterSpec::linear("mix", "Mix", 0.0f, 100.0f, 25.0f, "%")}};
+}
+
+HallReverbBlock::HallReverbBlock(std::shared_ptr<ParameterStore> store) : Block(describe(), std::move(store)) {}
+
+void HallReverbBlock::prepare(const ProcessSpec& spec)
+{
+    fs = spec.sampleRate;
+    predelayLine.prepare(static_cast<size_t>(std::ceil(maxPredelayMs * 1e-3 * fs)) + 4);
+    for (int k = 0; k < numDiffusers; ++k)
+    {
+        diffuserLength[k] = static_cast<size_t>(std::lround(diffuserMs[k] * 1e-3 * fs));
+        diffusers[k].prepare(diffuserLength[k] + 1);
+    }
+    for (int k = 0; k < numLines; ++k)
+    {
+        lineLength[k] = hallLineMs[k] * 1e-3 * fs;
+        lines[k].prepare(static_cast<size_t>(std::ceil(lineLength[k] + modulationMs * 1e-3 * fs)) + 4);
+    }
+    wet.prepare(fs, rampSeconds);
+    dry.prepare(fs, rampSeconds);
+    predelaySamples.prepare(fs, 0.1);
+    reset();
+}
+
+void HallReverbBlock::reset() noexcept
+{
+    predelayLine.reset();
+    for (auto& d : diffusers)
+        d.reset();
+    for (auto& l : lines)
+        l.reset();
+    std::fill(std::begin(damp), std::end(damp), 0.0);
+    lfoPhase = 0.0;
+    lastDecay = lastDamping = -1.0;
+    updateLoop();
+    const float m = param(mix) * 0.01f;
+    wet.setCurrentAndTarget(m);
+    dry.setCurrentAndTarget(1.0f - m);
+    predelaySamples.setCurrentAndTarget(static_cast<float>(param(predelay) * 1e-3 * fs));
+}
+
+double HallReverbBlock::getTailSeconds() const noexcept
+{
+    return param(decay) + param(predelay) * 1e-3;
+}
+
+void HallReverbBlock::updateLoop() noexcept
+{
+    const double t60 = param(decay), cutoff = std::min<double>(param(damping), 0.45 * fs);
+    if (exactlyEqual(t60, lastDecay) && exactlyEqual(cutoff, lastDamping))
+        return;
+    lastDecay = t60;
+    lastDamping = cutoff;
+    for (int k = 0; k < numLines; ++k)
+        gains[k] = std::pow(10.0, -3.0 * lineLength[k] / (fs * t60));
+    dampCoeff = std::exp(-2.0 * std::numbers::pi * cutoff / fs);
+}
+
+void HallReverbBlock::process(AudioView audio) noexcept
+{
+    updateLoop();
+    const float m = param(mix) * 0.01f;
+    wet.setTarget(m);
+    dry.setTarget(1.0f - m);
+    predelaySamples.setTarget(static_cast<float>(param(predelay) * 1e-3 * fs));
+    const double modDepth = modulationMs * 1e-3 * fs;
+    const double lfoStep = 1.0 / fs;
+    const int channels = std::min(audio.numChannels, 2);
+    float* l = audio.channel(0);
+    float* r = audio.channel(channels - 1);
+    const double inv = 1.0 / std::sqrt(static_cast<double>(numLines));
+
+    for (int i = 0; i < audio.numSamples; ++i)
+    {
+        predelayLine.push(0.5f * (l[i] + r[i]));
+        auto x = predelayLine.readLinear(predelaySamples.next());
+
+        for (int k = 0; k < numDiffusers; ++k)
+        {
+            const float v = diffusers[k].read(diffuserLength[k] - 1);
+            const auto w = static_cast<float>(x + diffuserGain * v);
+            diffusers[k].push(w);
+            x = static_cast<float>(v - diffuserGain * w);
+        }
+
+        double o[numLines], u[numLines];
+        for (int k = 0; k < numLines; ++k)
+        {
+            double delay = lineLength[k] - 1.0;
+            if (k < 4)
+                delay += modDepth * (1.0 + std::sin(2.0 * std::numbers::pi * (modulationHz[k] * lfoPhase + 0.25 * k)));
+            o[k] = lines[k].readCubic(delay);
+            damp[k] = (1.0 - dampCoeff) * o[k] + dampCoeff * damp[k];
+            u[k] = gains[k] * damp[k];
+        }
+        // Fast Walsh-Hadamard transform (orthonormal after scaling).
+        for (int len = 1; len < numLines; len <<= 1)
+            for (int start = 0; start < numLines; start += 2 * len)
+                for (int j = start; j < start + len; ++j)
+                {
+                    const double a = u[j], b = u[j + len];
+                    u[j] = a + b;
+                    u[j + len] = a - b;
+                }
+        for (int k = 0; k < numLines; ++k)
+            lines[k].push(static_cast<float>(u[k] * inv + ((k & 1) != 0 ? -x : x)));
+
+        const auto outL = static_cast<float>(0.5 * (o[0] - o[2] + o[4] - o[6]));
+        const auto outR = static_cast<float>(0.5 * (o[1] - o[3] + o[5] - o[7]));
+        const float w = wet.next(), d = dry.next();
+        l[i] = d * l[i] + w * outL;
+        if (channels > 1)
+            r[i] = d * r[i] + w * outR;
+
+        lfoPhase += lfoStep;
+        if (lfoPhase >= 1000.0)
+            lfoPhase -= 1000.0;
+    }
+}
+
 } // namespace sm::blocks
