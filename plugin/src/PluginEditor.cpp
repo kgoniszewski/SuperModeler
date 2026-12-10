@@ -40,20 +40,30 @@ juce::String displayName(const sm::BlockInfo& info, bool blind)
 
 // ---- Chain view ------------------------------------------------------------------------------
 
-class SuperModelerEditor::ChainView final : public juce::Component
+/**
+ * The chain as tiles. A block is dragged to another place: a gap opens where it would land and the
+ * blocks after it move on, animated. Esc or letting go outside the view cancels.
+ */
+class SuperModelerEditor::ChainView final : public juce::Component, private juce::Timer
 {
 public:
     std::function<void(const Selection&)> onSelect;
     std::function<void(uint32_t, bool)> onToggle;
+    std::function<void(uint32_t, const sm::ChainPosition&)> onMove;
     bool blind = false;
+
+    ChainView() { setWantsKeyboardFocus(true); }
 
     void setLayout(const sm::ChainLayout& newLayout, const Selection& sel)
     {
         layout = newLayout;
         selection = sel;
-        layoutTiles();
+        if (!dragging)
+            layoutTiles(layout);
         repaint();
     }
+
+    bool isDragging() const noexcept { return dragging; }
 
     void setSelection(const Selection& sel)
     {
@@ -61,7 +71,11 @@ public:
         repaint();
     }
 
-    void resized() override { layoutTiles(); }
+    void resized() override
+    {
+        if (!dragging)
+            layoutTiles(layout);
+    }
 
     void paint(juce::Graphics& g) override
     {
@@ -77,11 +91,28 @@ public:
             g.drawText("Empty chain: use Add block", getLocalBounds(), juce::Justification::centred);
         }
         for (const auto& t : tiles)
-            paintTile(g, t);
+        {
+            if (dragging && t.slotId == pressedSlot)
+                paintGap(g, t);
+            else
+                paintTile(g, t);
+        }
+        if (dragging)
+            for (const auto& t : tiles)
+                if (t.slotId == pressedSlot)
+                {
+                    // The block under the mouse, lifted.
+                    auto lifted = t;
+                    lifted.shown = t.bounds.toFloat().withPosition((dragPosition - grabOffset).toFloat());
+                    g.setColour(juce::Colours::black.withAlpha(0.4f));
+                    g.fillRoundedRectangle(lifted.shown.translated(0.0f, 5.0f), 6.0f);
+                    paintTile(g, lifted);
+                }
     }
 
     void mouseDown(const juce::MouseEvent& e) override
     {
+        pressedSlot = 0;
         for (const auto& t : tiles)
             if (t.bounds.contains(e.getPosition()))
             {
@@ -91,14 +122,68 @@ public:
                     return;
                 }
                 onSelect(t.selection);
+                if (t.slotId != 0 && !t.mixer) // splits keep their mixer
+                {
+                    pressedSlot = t.slotId;
+                    grabOffset = e.getPosition() - t.bounds.getPosition();
+                }
                 return;
             }
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (pressedSlot == 0)
+            return;
+        if (!dragging)
+        {
+            if (e.getDistanceFromDragStart() < 5) // a click only selects
+                return;
+            dragging = true;
+            dragLayout = layout;
+            layoutTiles(dragLayout); // geometry the drop targets are measured against
+            targetTiles = tiles;
+            targetBoxes = splitBoxes;
+            targetSplitNodes = splitNodes;
+            targetNodeCentres = nodeCentres;
+            grabKeyboardFocus();
+        }
+        dragPosition = e.getPosition();
+        dropTarget = targetAt(dragPosition);
+        // Show the chain as it would be after the drop, the block's place left as a gap.
+        auto preview = dragLayout;
+        if (!dropTarget || !sm::chain::move(preview, pressedSlot, *dropTarget))
+            preview = dragLayout;
+        layoutTiles(preview);
+        repaint();
+    }
+
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (!dragging)
+            return;
+        const auto target = getLocalBounds().contains(e.getPosition()) ? dropTarget : std::nullopt;
+        const auto slot = pressedSlot;
+        endDrag();
+        if (target)
+            onMove(slot, *target);
+    }
+
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        if (dragging && key == juce::KeyPress::escapeKey)
+        {
+            endDrag();
+            return true;
+        }
+        return false;
     }
 
 private:
     struct Tile
     {
-        juce::Rectangle<int> bounds;
+        juce::Rectangle<int> bounds;   // where the tile belongs (hit testing)
+        juce::Rectangle<float> shown;  // where it is drawn, gliding towards bounds
         uint32_t slotId = 0; // 0: an empty path placeholder
         juce::String name;
         juce::Colour colour;
@@ -109,12 +194,75 @@ private:
 
     static juce::Rectangle<int> ledBounds(const Tile& t) { return {t.bounds.getX() + 8, t.bounds.getY() + 8, 12, 12}; }
 
+    void endDrag()
+    {
+        dragging = false;
+        pressedSlot = 0;
+        dropTarget.reset();
+        layoutTiles(layout);
+        repaint();
+    }
+
+    /** Where a block let go at `p` lands, in the layout as it was when the drag began. */
+    std::optional<sm::ChainPosition> targetAt(juce::Point<int> p) const
+    {
+        for (size_t b = 0; b < targetBoxes.size(); ++b)
+            if (targetBoxes[b].contains(p))
+            {
+                const size_t node = targetSplitNodes[b];
+                const int path = p.y < targetBoxes[b].getCentreY() ? 0 : 1;
+                size_t index = 0;
+                for (const auto& t : targetTiles)
+                    if (t.slotId != 0 && !t.mixer && t.selection.node == node && t.selection.path == path
+                        && t.bounds.getCentreX() < p.x)
+                        ++index;
+                return sm::ChainPosition{node, path, index};
+            }
+        size_t node = 0;
+        while (node < targetNodeCentres.size() && targetNodeCentres[node] < p.x)
+            ++node;
+        return sm::ChainPosition{node, -1, 0};
+    }
+
+    void paintGap(juce::Graphics& g, const Tile& t) const
+    {
+        const auto r = t.shown.reduced(1.0f);
+        g.setColour(accent.withAlpha(0.08f));
+        g.fillRoundedRectangle(r, 6.0f);
+        const float dashes[] = {5.0f, 4.0f};
+        juce::Path outline;
+        outline.addRoundedRectangle(r, 6.0f);
+        juce::PathStrokeType(1.5f).createDashedStroke(outline, outline, dashes, 2);
+        g.setColour(accent);
+        g.fillPath(outline);
+    }
+
+    void timerCallback() override
+    {
+        bool moving = false;
+        for (auto& t : tiles)
+        {
+            const auto target = t.bounds.toFloat();
+            const auto d = target.getPosition() - t.shown.getPosition();
+            if (std::abs(d.x) + std::abs(d.y) < 0.5f)
+                t.shown = target;
+            else
+            {
+                t.shown = target.withPosition(t.shown.getPosition() + d * 0.35f);
+                moving = true;
+            }
+        }
+        repaint();
+        if (!moving)
+            stopTimer();
+    }
+
     void paintTile(juce::Graphics& g, const Tile& t) const
     {
         const bool selected = (t.slotId != 0 && t.slotId == selection.slotId)
                               || (t.slotId == 0 && selection.emptyPath && selection.node == t.selection.node
                                   && selection.path == t.selection.path);
-        const auto r = t.bounds.toFloat();
+        const auto r = t.shown;
         if (t.slotId == 0)
         {
             g.setColour(dimText.withAlpha(selected ? 0.9f : 0.4f));
@@ -123,7 +271,7 @@ private:
             outline.addRoundedRectangle(r.reduced(1.0f), 6.0f);
             juce::PathStrokeType(1.0f).createDashedStroke(outline, outline, dashes, 2);
             g.fillPath(outline);
-            g.drawText(t.name, t.bounds, juce::Justification::centred);
+            g.drawText(t.name, r.toNearestInt(), juce::Justification::centred);
             return;
         }
 
@@ -137,11 +285,11 @@ private:
         if (!t.mixer)
         {
             g.setColour(t.enabled ? juce::Colours::red.brighter(0.4f) : juce::Colours::black.withAlpha(0.5f));
-            g.fillEllipse(ledBounds(t).toFloat());
+            g.fillEllipse(r.getX() + 8.0f, r.getY() + 8.0f, 12.0f, 12.0f);
         }
         g.setColour(textColour.withAlpha(t.enabled ? 1.0f : 0.6f));
         g.setFont(juce::FontOptions(13.0f));
-        g.drawFittedText(t.name, t.bounds.reduced(6, 4).withTrimmedTop(16), juce::Justification::centred, 2);
+        g.drawFittedText(t.name, r.toNearestInt().reduced(6, 4).withTrimmedTop(16), juce::Justification::centred, 2);
     }
 
     Tile blockTile(const sm::ChainBlockRef& ref, size_t node, int path) const
@@ -157,22 +305,29 @@ private:
         return t;
     }
 
-    void layoutTiles()
+    void layoutTiles(const sm::ChainLayout& chain)
     {
+        std::map<uint32_t, juce::Rectangle<float>> previous;
+        for (const auto& t : tiles)
+            if (t.slotId != 0)
+                previous[t.slotId] = t.shown;
         tiles.clear();
         splitBoxes.clear();
+        splitNodes.clear();
+        nodeCentres.clear();
         constexpr int tileW = 96, tileH = 64, gap = 10;
         const int midY = getHeight() / 2;
         int x = gap;
 
-        for (size_t n = 0; n < layout.nodes.size(); ++n)
+        for (size_t n = 0; n < chain.nodes.size(); ++n)
         {
-            const auto& node = layout.nodes[n];
+            const auto& node = chain.nodes[n];
             if (node.kind == sm::ChainNode::Kind::Block)
             {
                 auto t = blockTile(node.block, n, -1);
                 t.bounds = {x, midY - tileH / 2, tileW, tileH};
                 tiles.push_back(t);
+                nodeCentres.push_back(t.bounds.getCentreX());
                 x += tileW + gap;
                 continue;
             }
@@ -207,8 +362,20 @@ private:
             tiles.push_back(mixer);
             x += 60 + gap / 2;
             splitBoxes.push_back({boxX, midY - tileH - gap, x - boxX, 2 * tileH + 2 * gap});
+            splitNodes.push_back(n);
+            nodeCentres.push_back(splitBoxes.back().getCentreX());
             x += gap;
         }
+        // Tiles glide from where they were drawn to their new place.
+        bool animate = false;
+        for (auto& t : tiles)
+        {
+            const auto it = t.slotId != 0 ? previous.find(t.slotId) : previous.end();
+            t.shown = it != previous.end() ? it->second : t.bounds.toFloat();
+            animate = animate || t.shown != t.bounds.toFloat();
+        }
+        if (animate)
+            startTimerHz(60);
         setSize(std::max(x, getParentWidth()), getHeight());
     }
 
@@ -216,6 +383,19 @@ private:
     Selection selection;
     std::vector<Tile> tiles;
     std::vector<juce::Rectangle<int>> splitBoxes;
+    std::vector<size_t> splitNodes; // the node of each split box
+    std::vector<int> nodeCentres;   // x of the middle of each top-level node
+
+    // Dragging.
+    uint32_t pressedSlot = 0;
+    bool dragging = false;
+    juce::Point<int> grabOffset, dragPosition;
+    sm::ChainLayout dragLayout; // the chain when the drag began
+    std::vector<Tile> targetTiles;
+    std::vector<juce::Rectangle<int>> targetBoxes;
+    std::vector<size_t> targetSplitNodes;
+    std::vector<int> targetNodeCentres;
+    std::optional<sm::ChainPosition> dropTarget;
 };
 
 // ---- Parameter panel -------------------------------------------------------------------------
@@ -579,6 +759,10 @@ SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p) : AudioProcesso
     chainView->onToggle = [this](uint32_t slot, bool on) {
         processor.setBlockEnabled(slot, on);
         chainView->setLayout(processor.getLayout(), selection);
+    };
+    chainView->onMove = [this](uint32_t slot, const sm::ChainPosition& to) {
+        processor.moveBlock(slot, to);
+        rebuild();
     };
     addAndMakeVisible(*chainView);
 
