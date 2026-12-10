@@ -57,6 +57,7 @@ void TubeAmpBlock::prepare(const ProcessSpec& spec)
     oversampler.prepare(2, spec.maxBlockSize); // 4x
     amp.prepare(spec.sampleRate * oversampler.getFactor(), model.design);
     current.assign(model.info.parameters.size(), 0.0);
+    outputTrim = static_cast<float>(std::pow(10.0, model.outputTrimDb / 20.0));
     updateControls(true);
     reset();
 }
@@ -97,6 +98,8 @@ void TubeAmpBlock::process(AudioView audio) noexcept
     for (int i = 0; i < upCount; ++i)
         up[i] = static_cast<float>(amp.processSample(up[i]));
     oversampler.downsample(up, x, n);
+    for (int i = 0; i < n; ++i)
+        x[i] *= outputTrim;
 }
 
 // ---- Cab -------------------------------------------------------------------------------------

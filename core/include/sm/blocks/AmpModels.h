@@ -18,6 +18,12 @@ struct AmpModel
 {
     BlockInfo info;
     amp::AmpDesign design;
+    /**
+     * Gain after the amp so that every model at its default knobs is about as loud as the others
+     * (-18 dBFS RMS on a hot synthetic DI at half scale, with the built-in cab). Real amps differ by
+     * 20 dB or more; a modeler that kept that would jump in level on every model change.
+     */
+    double outputTrimDb = 0.0;
 };
 
 /** Every amp model, in menu order. */

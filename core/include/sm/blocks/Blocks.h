@@ -52,6 +52,7 @@ private:
     dsp::Oversampler oversampler;
     amp::TubeAmp amp;
     std::vector<double> current; // normalised controls, gliding towards the parameters
+    float outputTrim = 1.0f;
 };
 
 /** Cabinet impulse response: built-in or loaded by the user. Mono. */

@@ -4,7 +4,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <random>
 #include <set>
 #include <vector>
 
@@ -144,4 +146,59 @@ TEST_CASE("Amp block reports the oversampling latency and responds to Volume")
         return std::sqrt(e / (50.0 * 256.0));
     };
     REQUIRE(rms(8.0f) > 2.0 * rms(1.0f));
+}
+
+TEST_CASE("Every amp model at its default knobs is about as loud as the others")
+{
+    // The calibration of the output trims in AmpModels.cpp: amp then the built-in cab, plucked
+    // strings (Karplus-Strong, as in sm_bench) at half scale. Levels match only for this input:
+    // a clean amp grows with the input, a high-gain amp hardly does.
+    std::vector<float> di(48000 * 4, 0.0f);
+    {
+        std::mt19937 rng(1);
+        std::uniform_real_distribution<float> noise(-1.0f, 1.0f);
+        const double notes[] = {82.4, 110.0, 146.8, 196.0, 246.9, 329.6};
+        const size_t noteLength = 24000;
+        for (size_t start = 0, n = 0; start < di.size(); start += noteLength, ++n)
+        {
+            const auto period = static_cast<size_t>(48000.0 / notes[n % 6]);
+            std::vector<float> line(period);
+            for (auto& v : line)
+                v = noise(rng);
+            for (size_t i = 0; i < noteLength && start + i < di.size(); ++i)
+            {
+                const size_t k = i % period;
+                const float next = line[(k + 1) % period];
+                di[start + i] += 0.5f * 0.3f * line[k];
+                line[k] = 0.996f * 0.5f * (line[k] + next);
+            }
+        }
+    }
+
+    std::vector<double> levels;
+    for (const auto& model : sm::blocks::ampModels())
+    {
+        sm::blocks::TubeAmpBlock amp(model);
+        amp.prepare({48000.0, 256, 1});
+        sm::blocks::CabBlock cab;
+        cab.prepare({48000.0, 256, 1});
+        std::vector<float> x(di);
+        double e = 0.0;
+        size_t count = 0;
+        for (size_t pos = 0; pos + 256 <= x.size(); pos += 256)
+        {
+            float* p[] = {x.data() + pos};
+            amp.process({p, 1, 256});
+            cab.process({p, 1, 256});
+            if (pos > x.size() / 4)
+                for (size_t i = pos; i < pos + 256; ++i, ++count)
+                    e += static_cast<double>(x[i]) * x[i];
+        }
+        levels.push_back(10.0 * std::log10(e / static_cast<double>(count)));
+        INFO(model.info.name << ": " << levels.back() << " dB");
+        CHECK(std::isfinite(levels.back()));
+    }
+    const auto [lo, hi] = std::minmax_element(levels.begin(), levels.end());
+    INFO("spread " << *hi - *lo << " dB");
+    REQUIRE(*hi - *lo < 1.5);
 }
