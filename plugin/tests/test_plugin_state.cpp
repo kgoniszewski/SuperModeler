@@ -91,3 +91,46 @@ TEST_CASE("State saved by M1 (parameter XML) opens as the equivalent chain")
     REQUIRE(p.makePreset().impulses.at(3).samples.size() == 3);
     REQUIRE_THAT(p.makePreset().outputGainDb, WithinAbs(-9.0, 1e-4));
 }
+
+TEST_CASE("Factory presets are built in, load, and step round in order")
+{
+    Juce juce;
+    SuperModelerProcessor p;
+    p.prepareToPlay(48000.0, 256);
+    const auto& entries = p.getPresetLibrary().entries();
+    std::vector<size_t> factory;
+    for (size_t i = 0; i < entries.size(); ++i)
+        if (entries[i].factory)
+            factory.push_back(i);
+    REQUIRE(factory.size() >= 16);
+    REQUIRE(entries[0].factory);
+    REQUIRE(entries[0].category == "Clean");
+
+    for (const auto i : factory)
+    {
+        INFO(entries[i].name);
+        REQUIRE(p.loadLibraryPreset(i).isEmpty());
+        REQUIRE(p.getCurrentPresetIndex() == i);
+        REQUIRE(p.getPresetName().toStdString() == entries[i].name);
+        REQUIRE(sm::chain::findBlock(p.getLayout(), 1) != nullptr);
+    }
+
+    // From a sound that is not in the library, next starts at the top and previous at the bottom.
+    p.applyPreset(p.makePreset());
+    REQUIRE_FALSE(p.getCurrentPresetIndex().has_value());
+    p.stepPreset(+1);
+    REQUIRE(p.getCurrentPresetIndex() == size_t{0});
+    p.stepPreset(-1);
+    REQUIRE(p.getCurrentPresetIndex() == entries.size() - 1);
+    p.stepPreset(+1);
+    REQUIRE(p.getCurrentPresetIndex() == size_t{0});
+    p.stepPreset(+1);
+    REQUIRE(p.getCurrentPresetIndex() == size_t{1});
+
+    // Host state keeps the place in the library, by name.
+    juce::MemoryBlock state;
+    p.getStateInformation(state);
+    SuperModelerProcessor q;
+    q.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    REQUIRE(q.getCurrentPresetIndex() == size_t{1});
+}

@@ -484,6 +484,33 @@ SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p) : AudioProcesso
 
     loadPresetButton.onClick = [this] { loadPresetFile(); };
     savePresetButton.onClick = [this] { savePresetFile(); };
+    loadPresetButton.setTooltip("Load a preset file from anywhere");
+    savePresetButton.setTooltip("Write the current sound to a preset file anywhere");
+    previousPreset.onClick = [this] { processor.stepPreset(-1); select({}); };
+    nextPreset.onClick = [this] { processor.stepPreset(+1); select({}); };
+    savePreset.onClick = [this] { saveToLibrary(); };
+    deletePreset.onClick = [this] { deleteFromLibrary(); };
+    favouriteToggle.onClick = [this] {
+        if (const auto index = processor.getCurrentPresetIndex())
+        {
+            processor.getPresetLibrary().setFavourite(*index, favouriteToggle.getToggleState());
+            refreshPresetMenu();
+        }
+    };
+    presetMenu.setTextWhenNothingSelected("No preset");
+    presetMenu.onChange = [this] {
+        const int id = presetMenu.getSelectedId();
+        if (id <= 0 || processor.getCurrentPresetIndex() == static_cast<size_t>(id - 1))
+            return;
+        const auto error = processor.loadLibraryPreset(static_cast<size_t>(id - 1));
+        if (error.isNotEmpty())
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Preset not loaded", error);
+        select({});
+    };
+    for (juce::Component* c : {static_cast<juce::Component*>(&previousPreset), static_cast<juce::Component*>(&presetMenu),
+                               static_cast<juce::Component*>(&nextPreset), static_cast<juce::Component*>(&savePreset),
+                               static_cast<juce::Component*>(&deletePreset), static_cast<juce::Component*>(&favouriteToggle)})
+        addAndMakeVisible(c);
     blindToggle.setToggleState(processor.isBlindMode(), juce::dontSendNotification);
     blindToggle.setTooltip("Listening tests: show blocks by category only, not by model");
     blindToggle.onClick = [this] {
@@ -507,8 +534,8 @@ SuperModelerEditor::SuperModelerEditor(SuperModelerProcessor& p) : AudioProcesso
     setUpGain(outputSlider, outputLabel, *processor.getOutputGainParameter(), outputAttachment);
 
     setResizable(true, true);
-    setResizeLimits(880, 420, 2400, 1200);
-    setSize(960, 480);
+    setResizeLimits(880, 460, 2400, 1200);
+    setSize(960, 520);
     rebuild();
     startTimerHz(15);
 }
@@ -537,10 +564,20 @@ void SuperModelerEditor::resized()
         b->setBounds(top.removeFromLeft(w).reduced(2));
     }
 
+    area.removeFromTop(4);
+    auto presets = area.removeFromTop(30);
+    previousPreset.setBounds(presets.removeFromLeft(34).reduced(2));
+    presetMenu.setBounds(presets.removeFromLeft(300).reduced(2));
+    nextPreset.setBounds(presets.removeFromLeft(34).reduced(2));
+    presets.removeFromLeft(8);
+    favouriteToggle.setBounds(presets.removeFromLeft(96).reduced(2));
+    savePreset.setBounds(presets.removeFromLeft(80).reduced(2));
+    deletePreset.setBounds(presets.removeFromLeft(70).reduced(2));
+    blindToggle.setBounds(presets.removeFromRight(70).reduced(2));
+    savePresetButton.setBounds(presets.removeFromRight(90).reduced(2));
+    loadPresetButton.setBounds(presets.removeFromRight(90).reduced(2));
+
     auto bottom = area.removeFromBottom(30);
-    blindToggle.setBounds(bottom.removeFromRight(70).reduced(2));
-    savePresetButton.setBounds(bottom.removeFromRight(110).reduced(2));
-    loadPresetButton.setBounds(bottom.removeFromRight(110).reduced(2));
     inputLabel.setBounds(bottom.removeFromLeft(50));
     inputSlider.setBounds(bottom.removeFromLeft(220));
     bottom.removeFromLeft(16);
@@ -555,6 +592,8 @@ void SuperModelerEditor::resized()
 
 void SuperModelerEditor::timerCallback()
 {
+    if (shownPresetVersion != processor.getPresetVersion())
+        refreshPresetMenu();
     if (shownLayoutVersion != processor.getLayoutVersion())
         rebuild();
     panel->refresh();
@@ -697,4 +736,143 @@ void SuperModelerEditor::savePresetFile()
                                                                               "Preset not saved",
                                                                               "Could not write " + file.getFullPathName());
                                });
+}
+
+// ---- Preset library ----------------------------------------------------------------------------
+
+namespace
+{
+/** A two-button question: `action` answers 1, Cancel 0. */
+juce::MessageBoxOptions confirm(juce::MessageBoxIconType icon, const juce::String& title, const juce::String& message,
+                                const juce::String& action, juce::Component* parent)
+{
+    return juce::MessageBoxOptions{}
+        .withIconType(icon)
+        .withTitle(title)
+        .withMessage(message)
+        .withButton(action, 1)
+        .withButton("Cancel", 0)
+        .withAssociatedComponent(parent);
+}
+} // namespace
+
+void SuperModelerEditor::refreshPresetMenu()
+{
+    shownPresetVersion = processor.getPresetVersion();
+    auto& library = processor.getPresetLibrary();
+    const auto& entries = library.entries();
+    presetMenu.clear(juce::dontSendNotification);
+
+    // Favourites first, then factory and user presets under a heading per category.
+    std::vector<size_t> favourites;
+    for (size_t i = 0; i < entries.size(); ++i)
+        if (library.isFavourite(i))
+            favourites.push_back(i);
+    auto add = [&](size_t i, const juce::String& prefix) {
+        // Item id = library index + 1; a favourite is listed only under Favourites, so ids stay unique.
+        presetMenu.addItem(prefix + juce::String(entries[i].name), static_cast<int>(i) + 1);
+    };
+    if (!favourites.empty())
+    {
+        presetMenu.addSectionHeading("Favourites");
+        for (const auto i : favourites)
+            add(i, juce::String(juce::CharPointer_UTF8("\xe2\x98\x85 ")));
+    }
+    juce::String heading = "\x01";
+    for (size_t i = 0; i < entries.size(); ++i)
+    {
+        if (library.isFavourite(i))
+            continue;
+        const auto& e = entries[i];
+        const juce::String h = e.factory ? "Factory: " + juce::String(e.category)
+                                         : (e.category.empty() ? juce::String("User") : "User: " + juce::String(e.category));
+        if (h != heading)
+            presetMenu.addSectionHeading(heading = h);
+        add(i, {});
+    }
+
+    const auto current = processor.getCurrentPresetIndex();
+    if (current)
+        presetMenu.setSelectedId(static_cast<int>(*current) + 1, juce::dontSendNotification);
+    else
+        presetMenu.setText(processor.getPresetName().isEmpty() ? "Untitled" : processor.getPresetName(),
+                           juce::dontSendNotification);
+    const bool isUser = current && !entries[*current].factory;
+    deletePreset.setEnabled(isUser);
+    favouriteToggle.setEnabled(current.has_value());
+    favouriteToggle.setToggleState(current && library.isFavourite(*current), juce::dontSendNotification);
+}
+
+void SuperModelerEditor::saveToLibrary()
+{
+    const auto current = processor.getCurrentPresetIndex();
+    const auto& entries = processor.getPresetLibrary().entries();
+    const bool fromUser = current && !entries[*current].factory;
+
+    dialog = std::make_unique<juce::AlertWindow>("Save preset",
+                                                 "Saved in " + juce::String(processor.getPresetLibrary().getUserFolder().string()),
+                                                 juce::MessageBoxIconType::NoIcon, this);
+    dialog->addTextEditor("name", processor.getPresetName(), "Name");
+    dialog->addTextEditor("category", fromUser ? juce::String(entries[*current].category) : juce::String(), "Folder (optional)");
+    dialog->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<SuperModelerEditor> safe(this);
+    dialog->enterModalState(true, juce::ModalCallbackFunction::create([safe](int result) {
+        if (safe == nullptr || safe->dialog == nullptr)
+            return;
+        const auto name = safe->dialog->getTextEditorContents("name").trim();
+        const auto category = safe->dialog->getTextEditorContents("category").trim();
+        safe->dialog.reset();
+        if (result != 1)
+            return;
+        if (name.isEmpty())
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Preset not saved",
+                                                   "Give the preset a name.");
+            return;
+        }
+        auto& library = safe->processor.getPresetLibrary();
+        auto folder = juce::File(library.getUserFolder().string());
+        if (category.isNotEmpty())
+            folder = folder.getChildFile(sm::PresetLibrary::safeFileName(category.toStdString()));
+        const auto file = folder.getChildFile(sm::PresetLibrary::safeFileName(name.toStdString()) + ".smpreset");
+        auto save = [safe, name, category] {
+            if (safe == nullptr)
+                return;
+            const auto error = safe->processor.saveUserPreset(name, category);
+            if (error.isNotEmpty())
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Preset not saved", error);
+            safe->refreshPresetMenu();
+        };
+        if (!file.existsAsFile())
+            return save();
+        juce::AlertWindow::showAsync(confirm(juce::MessageBoxIconType::QuestionIcon, "Replace preset?",
+                                             "A preset called \"" + name + "\" already exists. Replace it?", "Replace", safe),
+                                     [save](int ok) {
+                                         if (ok == 1)
+                                             save();
+                                     });
+    }));
+}
+
+void SuperModelerEditor::deleteFromLibrary()
+{
+    const auto current = processor.getCurrentPresetIndex();
+    if (!current || processor.getPresetLibrary().entries()[*current].factory)
+        return;
+    const auto key = processor.getPresetLibrary().entries()[*current].key;
+    juce::Component::SafePointer<SuperModelerEditor> safe(this);
+    juce::AlertWindow::showAsync(
+        confirm(juce::MessageBoxIconType::WarningIcon, "Delete preset?",
+                "Delete \"" + processor.getPresetName() + "\"? The file goes for good.", "Delete", this),
+        [safe, key](int ok) {
+            if (safe == nullptr || ok != 1)
+                return;
+            auto& library = safe->processor.getPresetLibrary();
+            const auto index = library.find(key);
+            std::string error;
+            if (index && !library.remove(*index, error))
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Preset not deleted", error);
+            safe->processor.rescanPresets(); // the sound stays; it is just no longer in the library
+        });
 }

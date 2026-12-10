@@ -1,0 +1,48 @@
+{
+ "automation": [],
+ "chain": [
+  {
+   "enabled": true,
+   "params": {
+    "threshold": -70.0
+   },
+   "slot": 1,
+   "type": "dyn.noise_gate"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "drive": 6.0,
+    "level": 6.0,
+    "tone": 5.0
+   },
+   "slot": 2,
+   "type": "drive.green"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "bass": 4.0,
+    "bright": 0.0,
+    "middle": 5.0,
+    "treble": 6.0,
+    "volume": 5.0
+   },
+   "slot": 3,
+   "type": "amp.us_clean_twin"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "level": 0.0
+   },
+   "slot": 4,
+   "type": "cab.ir"
+  }
+ ],
+ "format": "supermodeler-preset",
+ "input_gain_db": 0.0,
+ "name": "Green Twin",
+ "output_gain_db": -14.300000190734863,
+ "version": 1
+}

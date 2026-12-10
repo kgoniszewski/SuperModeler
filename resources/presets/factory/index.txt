@@ -1,0 +1,17 @@
+Clean/Twin Sparkle.smpreset
+Clean/Compressed Chorus.smpreset
+Clean/Tweed Clean.smpreset
+Clean/Chime.smpreset
+Crunch/Tweed Breakup.smpreset
+Crunch/Edge of Twin.smpreset
+Crunch/Top Boost Crunch.smpreset
+Crunch/Brit Rhythm.smpreset
+Drive/Tweed Full Up.smpreset
+Drive/Cranked Top Boost.smpreset
+Drive/Brit Lead.smpreset
+Drive/Green Twin.smpreset
+High Gain/Modern Rhythm.smpreset
+High Gain/Tube Rectifier Chug.smpreset
+High Gain/Recto Lead.smpreset
+Ambient/Hall of Twins.smpreset
+Ambient/Spring Swamp.smpreset

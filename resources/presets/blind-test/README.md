@@ -13,6 +13,6 @@ sm_blind_presets <out-dir> [--seed N]
 ```
 
 In the plug-in:
-- Load a preset with **Load preset...**.
+- Load a preset with **Import...**.
 - Switch on **Blind**, so blocks show their category (Amp, Drive, Reverb) instead of the model name.
   Blind mode is not saved in presets.

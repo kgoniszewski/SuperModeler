@@ -1,0 +1,49 @@
+{
+ "automation": [],
+ "chain": [
+  {
+   "enabled": true,
+   "params": {
+    "threshold": -70.0
+   },
+   "slot": 1,
+   "type": "dyn.noise_gate"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "bass": 5.0,
+    "middle": 5.0,
+    "presence": 5.0,
+    "treble": 6.0,
+    "volume": 2.5
+   },
+   "slot": 2,
+   "type": "amp.us_tweed_bass"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "level": 0.0
+   },
+   "slot": 3,
+   "type": "cab.ir"
+  },
+  {
+   "enabled": true,
+   "params": {
+    "decay": 2.0,
+    "dwell": 5.0,
+    "mix": 15.0,
+    "tone": 3500.0
+   },
+   "slot": 4,
+   "type": "reverb.spring"
+  }
+ ],
+ "format": "supermodeler-preset",
+ "input_gain_db": 0.0,
+ "name": "Tweed Clean",
+ "output_gain_db": 0.30000001192092896,
+ "version": 1
+}

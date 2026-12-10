@@ -7,6 +7,7 @@
 #include "sm/core/ChainEdit.h"
 #include "sm/core/Engine.h"
 #include "sm/core/Preset.h"
+#include "sm/core/PresetLibrary.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -75,6 +76,24 @@ public:
     sm::Preset makePreset() const;
     void applyPreset(const sm::Preset& preset);
 
+    // ---- Preset library (message thread) ----
+
+    /** Factory presets (built in) and the user's folder, ~/Music/SuperModeler/Presets. */
+    sm::PresetLibrary& getPresetLibrary() noexcept { return library; }
+    /** Loads a library entry; returns an error message, or empty on success. */
+    juce::String loadLibraryPreset(size_t index);
+    /** Loads the next (+1) or previous (-1) preset in library order, wrapping round. */
+    void stepPreset(int delta);
+    /** Saves the current sound as a user preset; returns an error message, or empty on success. */
+    juce::String saveUserPreset(const juce::String& name, const juce::String& category);
+    /** The library entry the current sound came from, or nullopt (a file, the host, or the default). */
+    std::optional<size_t> getCurrentPresetIndex() const { return library.find(presetKey); }
+    juce::String getPresetName() const { return presetName; }
+    /** Bumped whenever another preset is loaded or the library changes, so editors refresh. */
+    int getPresetVersion() const noexcept { return presetVersion; }
+    /** Reads the user folder again, keeping the current preset. */
+    void rescanPresets();
+
     juce::AudioParameterFloat* getInputGainParameter() const noexcept { return inputGain; }
     juce::AudioParameterFloat* getOutputGainParameter() const noexcept { return outputGain; }
 
@@ -109,6 +128,11 @@ private:
     std::vector<std::optional<sm::AutomationTarget>> automation;
     std::string presetName;
     int layoutVersion = 0;
+
+    sm::PresetLibrary library;
+    std::string presetKey; // library key of the current preset, or empty
+    int presetVersion = 0;
+    void loadFactoryPresets();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SuperModelerProcessor)
 };
