@@ -22,6 +22,10 @@ juce_add_plugin(SuperModeler
     APP_SANDBOX_ENABLED TRUE
     APP_SANDBOX_OPTIONS com.apple.security.device.audio-input com.apple.security.files.user-selected.read-only)
 
+clap_juce_extensions_plugin(TARGET SuperModeler
+    CLAP_ID "org.supermodeler.SuperModeler"
+    CLAP_FEATURES audio-effect distortion stereo)
+
 target_sources(SuperModeler PRIVATE
     src/PluginProcessor.cpp
     src/PluginEditor.cpp

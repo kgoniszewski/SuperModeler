@@ -45,7 +45,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: build/_deps
-          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'tests/CMakeLists.txt') }}
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'tests/CMakeLists.txt', 'plugin/CMakeLists.txt') }}
 
       - name: Configure (Xcode generator, required for AUv3)
         run: >
@@ -85,6 +85,33 @@ jobs:
           pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --skip-gui-tests --validate-in-process \
             --timeout-ms 300000 "$ARTEFACTS/VST3/SuperModeler.vst3"
 
+      - name: Validate CLAP with clap-validator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p clapval && cd clapval
+          gh release download 0.4.1 -R free-audio/clap-validator -p '*mac*'
+          # The release archive may hold another archive; unpack until nothing is left to unpack.
+          for pass in 1 2 3; do
+            find . -type f \( -name '*.tar.gz' -o -name '*.tgz' -o -name '*.tar' -o -name '*.zip' \) | while read -r f; do
+              case "$f" in *.zip) unzip -oq "$f" -d "$(dirname "$f")";; *) tar xf "$f" -C "$(dirname "$f")";; esac
+              rm "$f"
+            done
+          done
+          # The plug-in is arm64 only, so the validator must run as arm64 too (an x86_64 one can't load it).
+          validator=""
+          for candidate in $(find "$PWD" -type f -name 'clap-validator*'); do
+            if lipo -archs "$candidate" 2>/dev/null | grep -q arm64; then validator="$candidate"; break; fi
+          done
+          if [ -z "$validator" ]; then
+            echo "No arm64 clap-validator in the release; building it from source"
+            cargo install --locked --git https://github.com/free-audio/clap-validator --tag 0.4.1 --root "$PWD/cargo"
+            validator="$PWD/cargo/bin/clap-validator"
+          fi
+          chmod +x "$validator"
+          cd ..
+          "$validator" validate "$ARTEFACTS/CLAP/SuperModeler.clap"
+
       - name: Upload build
         uses: actions/upload-artifact@v7
         with:
@@ -92,5 +119,6 @@ jobs:
           path: |
             ${{ env.ARTEFACTS }}/AU
             ${{ env.ARTEFACTS }}/VST3
+            ${{ env.ARTEFACTS }}/CLAP
             ${{ env.ARTEFACTS }}/Standalone
           retention-days: 14
