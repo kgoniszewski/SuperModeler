@@ -32,6 +32,6 @@
  "format": "supermodeler-preset",
  "input_gain_db": 0.0,
  "name": "Test 12",
- "output_gain_db": -10.0,
+ "output_gain_db": -6.0,
  "version": 1
 }

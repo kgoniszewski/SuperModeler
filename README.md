@@ -7,7 +7,7 @@ reverb, EQ).
 Amps are modelled as circuits (wave digital filters and grey-box models of tube stages, tone stacks,
 power amps and power supplies) and cabs with impulse responses. **No neural networks or captures.**
 
-> Status: milestone **M3** in progress (more amps and effects). The plug-in runs an editable chain
+> Status: milestone **M4** in progress (editor, presets, tuner). The plug-in runs an editable chain
 > of blocks (noise gate, compressor, Green Drive overdrive, amps, cab IR, parametric EQ, chorus,
 > digital delay, spring and hall reverbs, volume, A/B splits) with 128 host-automatable
 > controls mapped onto the blocks and the whole chain saved as JSON in the project. Amp models:
@@ -38,6 +38,13 @@ The DSP core and its tests also build on Linux without JUCE:
 cmake -S . -B build -DSM_BUILD_PLUGIN=OFF && cmake --build build && ctest --test-dir build
 ```
 
+## Presets
+
+The plug-in ships 17 factory presets (Clean, Crunch, Drive, High Gain, Ambient), all levelled to the
+same loudness. Step through them with **<** and **>** or pick one from the list. **Save...** keeps
+the current sound in `~/Music/SuperModeler/Presets` (optionally in a sub-folder); **Import...** and
+**Export...** read and write a `.smpreset` file anywhere. See `resources/presets/factory/README.md`.
+
 ## Offline rendering
 
 `sm_render` runs a WAV file (or a generated sine) through a model and prints the CPU cost:
@@ -61,6 +68,7 @@ Input WAVs may be PCM 16/24/32-bit or float; stereo is mixed to mono. Output is 
 | `tests/` | Catch2 unit tests for the core. |
 | `tools/` | Developer tools: `sm_render`, SPICE comparison scripts. |
 | `docs/` | Design notes. |
+| `resources/presets/` | Factory presets (built into the plug-in) and the blind-test set. |
 
 ## Licence
 

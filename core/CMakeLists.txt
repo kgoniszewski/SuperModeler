@@ -21,6 +21,7 @@ add_library(sm_core STATIC
     src/Chain.cpp
     src/ChainEdit.cpp
     src/Preset.cpp
+    src/PresetLibrary.cpp
     src/blocks/Blocks.cpp
     src/blocks/Effects.cpp)
 

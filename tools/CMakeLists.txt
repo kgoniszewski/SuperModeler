@@ -17,3 +17,6 @@ target_link_libraries(sm_bench PRIVATE sm_core)
 
 add_executable(sm_blind_presets blind_presets.cpp)
 target_link_libraries(sm_blind_presets PRIVATE sm_core)
+
+add_executable(sm_factory_presets factory_presets.cpp)
+target_link_libraries(sm_factory_presets PRIVATE sm_core)

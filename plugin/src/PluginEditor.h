@@ -46,6 +46,9 @@ private:
     sm::ChainPosition insertPosition() const;
     void loadPresetFile();
     void savePresetFile();
+    void refreshPresetMenu();
+    void saveToLibrary();
+    void deleteFromLibrary();
 
     SuperModelerProcessor& processor;
     juce::LookAndFeel_V4 lookAndFeel;
@@ -56,7 +59,12 @@ private:
     std::unique_ptr<ParameterPanel> panel;
     juce::TextButton addButton{"Add block"}, removeButton{"Remove"}, leftButton{"<"}, rightButton{">"},
         splitButton{"Add split"}, unsplitButton{"Remove split"};
-    juce::TextButton loadPresetButton{"Load preset..."}, savePresetButton{"Save preset..."};
+    juce::TextButton loadPresetButton{"Import..."}, savePresetButton{"Export..."};
+    juce::TextButton previousPreset{"<"}, nextPreset{">"}, savePreset{"Save..."}, deletePreset{"Delete"};
+    juce::ToggleButton favouriteToggle{"Favourite"};
+    juce::ComboBox presetMenu;
+    int shownPresetVersion = -1;
+    std::unique_ptr<juce::AlertWindow> dialog;
     juce::ToggleButton blindToggle{"Blind"};
     std::unique_ptr<juce::FileChooser> presetChooser;
     juce::Slider inputSlider, outputSlider;
