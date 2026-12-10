@@ -339,7 +339,10 @@ void ChorusBlock::process(AudioView audio) noexcept
 
 namespace
 {
-constexpr double springLengthMs[2] = {33.3, 39.7}; // round trip, left and right spring
+// Round trip of each spring and the delay of its diffuser, left and right; no two share a ratio,
+// so their echoes never line up.
+constexpr double springLengthMs[2][SpringReverbBlock::numSprings] = {{33.3, 41.9, 50.3}, {36.7, 45.1, 55.9}};
+constexpr double springDiffuserMs[2][SpringReverbBlock::numSprings] = {{7.3, 5.9, 8.9}, {6.7, 8.3, 5.3}};
 }
 
 BlockInfo SpringReverbBlock::describe()
@@ -363,10 +366,14 @@ void SpringReverbBlock::prepare(const ProcessSpec& spec)
     fs = spec.sampleRate;
     stretch = std::clamp(static_cast<int>(std::lround(fs / (2.0 * dispersionCutoff))), 1, maxStretch);
     for (int ch = 0; ch < 2; ++ch)
-    {
-        springs[ch].length = static_cast<size_t>(std::lround(springLengthMs[ch] * 1e-3 * fs));
-        springs[ch].loop.prepare(springs[ch].length + 1);
-    }
+        for (int k = 0; k < numSprings; ++k)
+        {
+            auto& s = springs[ch][k];
+            s.diffuserLength = static_cast<size_t>(std::lround(springDiffuserMs[ch][k] * 1e-3 * fs));
+            s.length = static_cast<size_t>(std::lround(springLengthMs[ch][k] * 1e-3 * fs)) - s.diffuserLength;
+            s.loop.prepare(s.length + 1);
+            s.diffuser.prepare(s.diffuserLength + 1);
+        }
     wet.prepare(fs, rampSeconds);
     dry.prepare(fs, rampSeconds);
     drive.prepare(fs, rampSeconds);
@@ -375,9 +382,11 @@ void SpringReverbBlock::prepare(const ProcessSpec& spec)
 
 void SpringReverbBlock::reset() noexcept
 {
-    for (auto& s : springs)
+    for (auto& channel : springs)
+        for (auto& s : channel)
     {
         s.loop.reset();
+        s.diffuser.reset();
         for (auto& row : s.apX)
             std::fill(std::begin(row), std::end(row), 0.0f);
         for (auto& row : s.apY)
@@ -397,7 +406,7 @@ double SpringReverbBlock::getTailSeconds() const noexcept
     return param(decay);
 }
 
-float SpringReverbBlock::runSpring(Spring& s, float input, double lowPassCoeff, double feedbackGain) noexcept
+float SpringReverbBlock::runSpring(Spring& s, float input, double lowPassCoeff) noexcept
 {
     // Dispersion: stretched all-passes y[n] = a x[n] + x[n-K] - a y[n-K].
     auto x = input + s.feedback;
@@ -409,6 +418,13 @@ float SpringReverbBlock::runSpring(Spring& s, float input, double lowPassCoeff, 
         s.apY[k][apPos] = y;
         x = y;
     }
+    // Diffuser: a Schroeder all-pass, so each round trip comes back smeared, not as one click.
+    const auto g = static_cast<float>(diffuserGain);
+    const float held = s.diffuser.read(s.diffuserLength - 1);
+    const float v = x + g * held;
+    s.diffuser.push(v);
+    x = held - g * v;
+
     const float delayed = s.loop.read(s.length - 1);
     s.loop.push(x);
 
@@ -416,7 +432,7 @@ float SpringReverbBlock::runSpring(Spring& s, float input, double lowPassCoeff, 
     constexpr double hpPole = 0.995; // about 40 Hz at 48 kHz: keeps the loop free of rumble
     s.highPass = hpPole * (s.highPass + s.lowPass - s.highPassIn);
     s.highPassIn = s.lowPass;
-    s.feedback = static_cast<float>(feedbackGain * s.highPass);
+    s.feedback = static_cast<float>(s.feedbackGain * s.highPass);
     return static_cast<float>(s.highPass);
 }
 
@@ -427,10 +443,11 @@ void SpringReverbBlock::process(AudioView audio) noexcept
     dry.setTarget(1.0f - m);
     drive.setTarget(static_cast<float>(std::pow(10.0, param(dwell) * 0.1)));
     const double lowPassCoeff = std::exp(-2.0 * std::numbers::pi * param(tone) / fs);
-    double feedbackGain[2];
-    for (int ch = 0; ch < 2; ++ch)
-        feedbackGain[ch] =
-            std::pow(10.0, -3.0 * static_cast<double>(springs[ch].length) / (fs * static_cast<double>(param(decay))));
+    for (auto& channel : springs)
+        for (auto& s : channel)
+            s.feedbackGain = std::pow(10.0, -3.0 * static_cast<double>(s.length + s.diffuserLength)
+                                                / (fs * static_cast<double>(param(decay))));
+    const float springMix = 1.0f / std::sqrt(static_cast<float>(numSprings));
 
     const int channels = std::min(audio.numChannels, 2);
     for (int i = 0; i < audio.numSamples; ++i)
@@ -442,7 +459,10 @@ void SpringReverbBlock::process(AudioView audio) noexcept
             float* x = audio.channel(std::min(ch, channels - 1));
             // The tank driver: a soft clipper, louder and more compressed as Dwell goes up.
             const float in = std::tanh(g * x[i]) * norm;
-            const float out = runSpring(springs[ch], in, lowPassCoeff, feedbackGain[ch]);
+            float out = 0.0f;
+            for (auto& s : springs[ch])
+                out += runSpring(s, in, lowPassCoeff);
+            out *= springMix;
             if (ch < channels)
                 x[i] = d * x[i] + w * out;
         }

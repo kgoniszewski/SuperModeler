@@ -285,3 +285,56 @@ TEST_CASE("Spring and hall reverbs decay as set, pass the dry signal at zero mix
             REQUIRE(l[i] == copy[i]);
     }
 }
+
+TEST_CASE("The spring reverb's tail has no steady flutter (no tone at the round-trip rate)")
+{
+    // A single spring is a comb: its echoes come back every round trip, and the tail rings at that
+    // rate (about 30 Hz) whatever note is played. Krzysztof heard it as an extra tone of fixed
+    // pitch. The tail's envelope may wobble, but not repeat itself at any echo period.
+    sm::blocks::SpringReverbBlock spring;
+    spring.setParameter("mix", 100.0f);
+    spring.prepare({fs, blockSize, 2});
+    std::vector<float> l(static_cast<size_t>(fs)), r(l.size());
+    l[0] = r[0] = 0.5f;
+    runStereo(spring, l, r);
+
+    // Log envelope in 2 ms steps from 50 to 800 ms, its decay trend removed.
+    constexpr size_t hop = 96;
+    std::vector<double> env;
+    for (size_t i = static_cast<size_t>(0.05 * fs); i + hop < static_cast<size_t>(0.8 * fs); i += hop)
+    {
+        double e = 1e-20;
+        for (size_t j = i; j < i + hop; ++j)
+            e += static_cast<double>(l[j]) * l[j];
+        env.push_back(std::log(e));
+    }
+    const double n = static_cast<double>(env.size());
+    double sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (size_t i = 0; i < env.size(); ++i)
+    {
+        const double x = static_cast<double>(i);
+        sx += x;
+        sy += env[i];
+        sxx += x * x;
+        sxy += x * env[i];
+    }
+    const double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx), offset = (sy - slope * sx) / n;
+    for (size_t i = 0; i < env.size(); ++i)
+        env[i] -= offset + slope * static_cast<double>(i);
+
+    auto correlation = [&](size_t lag) {
+        double num = 0, den = 0;
+        for (size_t i = 0; i < env.size(); ++i)
+        {
+            den += env[i] * env[i];
+            if (i + lag < env.size())
+                num += env[i] * env[i + lag];
+        }
+        return num / den;
+    };
+    double worst = 0.0;
+    for (size_t lag = 8; lag <= 50; ++lag) // 16..100 ms
+        worst = std::max(worst, correlation(lag));
+    INFO("strongest repeat of the tail envelope: " << worst);
+    REQUIRE(worst < 0.35); // a single 33 ms spring scores about 0.6
+}

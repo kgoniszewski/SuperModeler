@@ -6,9 +6,9 @@
 /** Colours and control drawing of the M4 editor, after the editor mockup. */
 namespace look
 {
-inline const juce::Colour background{0xff14161a}, header{0xff0e1013}, strip{0xff121418}, card{0xff1b1e23},
-    control{0xff22262c}, border{0xff2e333b}, text{0xffe8e6e1}, dim{0xff9a968d}, accent{0xffe0a040},
-    good{0xff5fae6e}, ampCard{0xff1e1a17}, ampFace{0xff221d19}, ampBorder{0xff3a2e27};
+inline const juce::Colour background{0xff14161a}, header{0xff0e1013}, strip{0xff121418}, card{0xff23272d},
+    control{0xff2b3037}, border{0xff3c424b}, text{0xfff0eee9}, dim{0xffb6b1a7}, accent{0xffe0a040},
+    good{0xff5fae6e}, ampCard{0xff2a2420}, ampFace{0xff352d27}, ampBorder{0xff58483c};
 
 class LookAndFeel final : public juce::LookAndFeel_V4
 {

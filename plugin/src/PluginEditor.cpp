@@ -716,11 +716,11 @@ private:
         const auto spec = info.parameters[static_cast<size_t>(index)];
         c->label.setText(juce::String(spec.name).toUpperCase(), juce::dontSendNotification);
         c->label.setJustificationType(juce::Justification::centred);
-        c->label.setFont(juce::FontOptions(12.0f, juce::Font::bold));
-        c->label.setColour(juce::Label::textColourId, textColour.withAlpha(0.85f));
+        c->label.setFont(juce::FontOptions(13.0f, juce::Font::bold));
+        c->label.setColour(juce::Label::textColourId, textColour);
         addAndMakeVisible(c->label);
         c->value.setJustificationType(juce::Justification::centred);
-        c->value.setFont(juce::FontOptions(12.0f));
+        c->value.setFont(juce::FontOptions(13.0f));
         c->value.setColour(juce::Label::textColourId, dimText);
         if (spec.curve == sm::ParameterCurve::Linear || spec.curve == sm::ParameterCurve::Logarithmic)
             addAndMakeVisible(c->value);
