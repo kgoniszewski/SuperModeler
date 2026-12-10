@@ -1,7 +1,7 @@
 # SuperModeler
 
 A free, open-source guitar amp modeler for macOS: a standalone app and an Audio Unit (AUv3/AUv2),
-VST3 and (later) CLAP plug-in, with a block-based signal chain (amp, cab, dynamics, drive, modulation,
+VST3 and CLAP plug-in, with a block-based signal chain (amp, cab, dynamics, drive, modulation,
 delay, reverb, EQ).
 
 Amps are modelled as circuits (wave digital filters and grey-box models of tube stages, tone stacks,
@@ -27,7 +27,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
-Artefacts land in `build/plugin/SuperModeler_artefacts/Release/` (`AU`, `AUv3`, `VST3`, `Standalone`).
+Artefacts land in `build/plugin/SuperModeler_artefacts/Release/` (`AU`, `AUv3`, `VST3`, `CLAP`, `Standalone`).
 
 If a binary built by Xcode is killed as soon as it starts ("Subprocess killed"), check its
 signature with `codesign -dv --verbose=2 <binary>`; local builds are signed ad hoc by default.

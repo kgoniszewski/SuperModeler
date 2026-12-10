@@ -45,7 +45,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: build/_deps
-          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'tests/CMakeLists.txt') }}
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'tests/CMakeLists.txt', 'plugin/CMakeLists.txt') }}
 
       - name: Configure (Xcode generator, required for AUv3)
         run: >
@@ -85,6 +85,18 @@ jobs:
           pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --skip-gui-tests --validate-in-process \
             --timeout-ms 300000 "$ARTEFACTS/VST3/SuperModeler.vst3"
 
+      - name: Validate CLAP with clap-validator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p clapval && cd clapval
+          gh release download 0.4.1 -R free-audio/clap-validator -p '*mac*'
+          for f in *; do case "$f" in *.tar.gz) tar xzf "$f";; *.zip) unzip -q "$f";; esac; done
+          validator=$(find . -type f -name clap-validator | head -1)
+          chmod +x "$validator"
+          cd ..
+          "clapval/$validator" validate "$ARTEFACTS/CLAP/SuperModeler.clap"
+
       - name: Upload build
         uses: actions/upload-artifact@v7
         with:
@@ -92,5 +104,6 @@ jobs:
           path: |
             ${{ env.ARTEFACTS }}/AU
             ${{ env.ARTEFACTS }}/VST3
+            ${{ env.ARTEFACTS }}/CLAP
             ${{ env.ARTEFACTS }}/Standalone
           retention-days: 14
